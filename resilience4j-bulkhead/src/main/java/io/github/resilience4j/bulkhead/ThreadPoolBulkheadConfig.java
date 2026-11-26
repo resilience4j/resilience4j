@@ -265,17 +265,29 @@ public class ThreadPoolBulkheadConfig {
                 throw new IllegalArgumentException(
                     "maxThreadPoolSize must be a greater than or equals to coreThreadPoolSize");
             }
+            // Return a new instance on every call. Returning and adding to the builder's own
+            // config meant that a config built earlier changed when the builder was changed
+            // or built again, and its context propagators were added again on every build.
+            ThreadPoolBulkheadConfig builtConfig = new ThreadPoolBulkheadConfig();
+            builtConfig.maxThreadPoolSize = config.maxThreadPoolSize;
+            builtConfig.coreThreadPoolSize = config.coreThreadPoolSize;
+            builtConfig.queueCapacity = config.queueCapacity;
+            builtConfig.keepAliveDuration = config.keepAliveDuration;
+            builtConfig.writableStackTraceEnabled = config.writableStackTraceEnabled;
+            builtConfig.rejectedExecutionHandler = config.rejectedExecutionHandler;
+            // Propagators copied from a base config come first, then the ones set on this builder.
+            builtConfig.contextPropagators = new ArrayList<>(config.contextPropagators);
             if (contextPropagatorClasses.length > 0) {
-                config.contextPropagators.addAll(stream(contextPropagatorClasses)
+                builtConfig.contextPropagators.addAll(stream(contextPropagatorClasses)
                     .map(ClassUtils::instantiateClassDefConstructor)
                     .collect(toList()));
             }
             //setting bean of type context propagator overrides the class type.
             if (!contextPropagators.isEmpty()){
-                config.contextPropagators.addAll(this.contextPropagators);
+                builtConfig.contextPropagators.addAll(this.contextPropagators);
             }
 
-            return config;
+            return builtConfig;
         }
     }
 }
