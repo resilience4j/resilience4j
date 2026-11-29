@@ -147,14 +147,28 @@ public class HedgeImpl implements Hedge {
                 // One-shot timer backed by OneShotDelayedScheduler. In virtual-thread mode
                 // each timer is its own virtual thread (no shared STPE queue), which cuts
                 // schedule+cancel latency ~3x on the fast-primary path (JMH evidence).
-                // Secondary execution still runs on configuredHedgeExecutor (see hedgedSupplier).
+                // The timer only hands off: completing timedCompletable runs hedgedSupplier,
+                // so it runs on configuredHedgeExecutor. In platform mode the timer threads
+                // are shared by all Hedges, and a blocking supplier must not stall them.
                 OneShotDelayedScheduler.Cancellation triggerCancellation = OneShotDelayedScheduler.schedule(
                     Duration.ofNanos(durationSupplier.get().toNanos()),
                     Arrays.asList(hedgeConfig.getContextPropagators()),
                     () -> {
                         unregisterPendingTrigger(pendingTrigger);
-                        if (!closed) {
-                            timedCompletable.complete(null);
+                        if (closed) {
+                            return;
+                        }
+                        try {
+                            configuredHedgeExecutor.execute(() -> {
+                                // The hand-off can wait in the queue. Unlike a scheduled
+                                // trigger, cancel() cannot reach it, so check the primary here.
+                                if (!supplied.isDone()) {
+                                    timedCompletable.complete(null);
+                                }
+                            });
+                        } catch (RejectedExecutionException e) {
+                            // close() shut the executor down after the check above.
+                            // No secondary call starts; the primary result decides.
                         }
                     });
                 pendingTrigger.setCancellation(triggerCancellation);
