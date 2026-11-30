@@ -2,8 +2,8 @@
 micrometer = "1.16.0"
 reactor = "3.4.24"
 
-spring6 = "6.1.1"
-spring-boot3 = "3.2.0"
+spring6 = "6.2.5"
+spring-boot3 = "3.4.4"
 spring-cloud3 = "3.1.5"
 
 spring7 = "7.0.2"
@@ -14,7 +14,7 @@ spring-cloud5 = "5.0.0"
 asciidoctor = { id = "org.asciidoctor.jvm.convert", version = "4.0.5" }
 bnd-builder = { id = "biz.aQute.bnd.builder", version = "7.2.3" }
 jmh = { id = "me.champeau.jmh", version = "0.7.3" }
-kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version = "2.1.21" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version = "2.3.21" }
 nexus-publish = { id = "io.github.gradle-nexus.publish-plugin", version = "2.0.0" }
 sonarqube = { id = "org.sonarqube", version = "7.3.0.8198" }
 test-retry = { id = "org.gradle.test-retry", version = "1.6.4" }
@@ -30,8 +30,8 @@ jsr305 = { module = "com.google.code.findbugs:jsr305", version = "3.0.2" }
 assertj-core = { module = "org.assertj:assertj-core", version = "3.18.1" }
 awaitility = { module = "org.awaitility:awaitility", version = "4.3.0" }
 logback-classic = { module = "ch.qos.logback:logback-classic", version = "1.2.3" }
-mockito-core = { module = "org.mockito:mockito-core", version = "5.16.1" }
-mockito-junit-jupiter = { module = "org.mockito:mockito-junit-jupiter", version = "5.16.1" }
+mockito-core = { module = "org.mockito:mockito-core", version = "5.23.0" }
+mockito-junit-jupiter = { module = "org.mockito:mockito-junit-jupiter", version = "5.23.0" }
 junit-bom = { module = "org.junit:junit-bom", version = "6.0.3" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
@@ -85,6 +85,7 @@ micronaut-router = { module = "io.micronaut:micronaut-router" }
 micronaut-rxjava2 = { module = "io.micronaut.rxjava2:micronaut-rxjava2" }
 micronaut-rxjava3 = { module = "io.micronaut.rxjava3:micronaut-rxjava3" }
 micronaut-test-spock = { module = "io.micronaut.test:micronaut-test-spock", version = "4.1.0" }
+groovy = { module = "org.apache.groovy:groovy", version = "4.0.33" }
 micronaut-validation = { module = "io.micronaut.validation:micronaut-validation" }
 objenesis = { module = "org.objenesis:objenesis", version = "3.3" }
 

@@ -87,7 +87,7 @@
     {
       "name": "resilience4j.thread.type",
       "type": "java.lang.String",
-      "description": "The thread type to be used by Resilience4j's internal schedulers. Supported values: platform (default), virtual (requires JDK 21+).",
+      "description": "The thread type to be used by Resilience4j's internal schedulers. Supported values: platform (default), virtual.",
       "defaultValue": "platform"
     },
     {
