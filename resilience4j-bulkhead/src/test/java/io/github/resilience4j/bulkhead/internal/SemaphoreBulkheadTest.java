@@ -39,7 +39,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -54,7 +53,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 import static io.github.resilience4j.bulkhead.BulkheadConfig.DEFAULT_FAIR_CALL_HANDLING_STRATEGY_ENABLED;
@@ -63,6 +61,7 @@ import static io.github.resilience4j.bulkhead.BulkheadConfig.DEFAULT_WRITABLE_ST
 import static io.github.resilience4j.bulkhead.event.BulkheadEvent.Type.CALL_FINISHED;
 import static io.github.resilience4j.bulkhead.event.BulkheadEvent.Type.CALL_PERMITTED;
 import static io.github.resilience4j.bulkhead.event.BulkheadEvent.Type.CALL_REJECTED;
+import static java.lang.Thread.State.BLOCKED;
 import static java.lang.Thread.State.RUNNABLE;
 import static java.lang.Thread.State.TERMINATED;
 import static java.lang.Thread.State.TIMED_WAITING;
@@ -531,25 +530,17 @@ class SemaphoreBulkheadTest {
 
     @SuppressWarnings("Duplicates")
     @TestTemplate
-    void changePermissionsConcurrentlyWithDetailedLockTesting(ThreadType threadType)
-            throws NoSuchFieldException, IllegalAccessException {
-        LOG.info("Running changePermissionsConcurrentlyWithDetailedLockTesting in {}", threadType);
-
+    void changePermissionsConcurrently(ThreadType threadType) {
         BulkheadConfig originalConfig = BulkheadConfig.custom()
             .maxConcurrentCalls(3)
             .maxWaitDuration(Duration.ofMillis(0))
             .build();
-        SemaphoreBulkhead bulkhead = new SemaphoreBulkhead("parameterizedTest-" + threadType, originalConfig);
-
-        Field field = SemaphoreBulkhead.class.getDeclaredField("lock");
-        field.setAccessible(true);
-        ReentrantLock lock = (ReentrantLock) field.get(bulkhead);
+        SemaphoreBulkhead bulkhead = new SemaphoreBulkhead("test", originalConfig);
 
         assertThat(bulkhead.getMetrics().getAvailableConcurrentCalls()).isEqualTo(3);
 
         AtomicBoolean bulkheadThreadTrigger = new AtomicBoolean(true);
         assertThat(bulkhead.getBulkheadConfig().getMaxConcurrentCalls()).isEqualTo(3);
-
         Thread bulkheadThread = new Thread(() -> {
             bulkhead.tryAcquirePermission();
             while (bulkheadThreadTrigger.get()) {
@@ -577,7 +568,7 @@ class SemaphoreBulkheadTest {
         firstChangerThread.start();
 
         await().atMost(1, SECONDS)
-            .until(() -> firstChangerThread.getState().equals(WAITING) || lock.isLocked());
+            .until(() -> firstChangerThread.getState().equals(WAITING));
 
         Thread secondChangerThread = new Thread(() -> {
             bulkhead.changeConfig(BulkheadConfig.custom()
@@ -589,13 +580,7 @@ class SemaphoreBulkheadTest {
         secondChangerThread.start();
 
         await().atMost(1, SECONDS)
-            .until(() -> lock.isLocked() || lock.hasQueuedThreads());
-
-        if (threadType == ThreadType.VIRTUAL) {
-            // Virtual threads should handle blocking efficiently without pinning carrier threads
-            await().atMost(1, SECONDS)
-                .until(() -> lock.hasQueuedThread(secondChangerThread) || lock.getQueueLength() > 0);
-        }
+            .until(() -> secondChangerThread.getState().equals(BLOCKED));
 
         bulkheadThreadTrigger.set(false);
         await().atMost(1, SECONDS)
@@ -605,14 +590,9 @@ class SemaphoreBulkheadTest {
         await().atMost(1, SECONDS)
             .until(() -> secondChangerThread.getState().equals(TERMINATED));
 
-        await().atMost(1, SECONDS)
-            .until(() -> !lock.isLocked());
-
-        assertThat(bulkhead.getBulkheadConfig().getMaxConcurrentCalls())
-            .as("Final config should reflect successful change in %s", threadType)
-            .isIn(1, 4);
-
-        LOG.info("Enhanced concurrent permissions test passed in {}", threadType);
+        assertThat(bulkhead.getBulkheadConfig().getMaxConcurrentCalls()).isEqualTo(4);
+        assertThat(bulkhead.getMetrics().getAvailableConcurrentCalls())
+            .isEqualTo(3); // main thread is still holding
     }
 
     @TestTemplate
