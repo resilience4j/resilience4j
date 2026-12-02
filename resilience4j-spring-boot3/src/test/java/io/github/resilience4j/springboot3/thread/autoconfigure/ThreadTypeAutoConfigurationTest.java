@@ -16,10 +16,24 @@
 package io.github.resilience4j.springboot3.thread.autoconfigure;
 
 import io.github.resilience4j.core.ThreadType;
+import io.github.resilience4j.retry.annotation.Retry;
+import io.github.resilience4j.spring6.retry.configure.RetryAspect;
+import io.github.resilience4j.spring6.timelimiter.configure.TimeLimiterAspect;
+import io.github.resilience4j.springboot3.retry.autoconfigure.RetryAutoConfiguration;
+import io.github.resilience4j.springboot3.timelimiter.autoconfigure.TimeLimiterAutoConfiguration;
+import io.github.resilience4j.timelimiter.annotation.TimeLimiter;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.aop.AopAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+
+import java.lang.reflect.Field;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -28,9 +42,21 @@ class ThreadTypeAutoConfigurationTest {
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
         .withConfiguration(AutoConfigurations.of(Resilience4jThreadAutoConfiguration.class));
 
+    private String originalThreadType;
+
+    @BeforeEach
+    void setUp() {
+        originalThreadType = System.getProperty("resilience4j.thread.type");
+        System.clearProperty("resilience4j.thread.type");
+    }
+
     @AfterEach
     void tearDown() {
-        System.clearProperty("resilience4j.thread.type");
+        if (originalThreadType != null) {
+            System.setProperty("resilience4j.thread.type", originalThreadType);
+        } else {
+            System.clearProperty("resilience4j.thread.type");
+        }
     }
 
     @Test
@@ -53,8 +79,6 @@ class ThreadTypeAutoConfigurationTest {
 
     @Test
     void systemPropertyIsPropagatedFromSpringProperty() {
-        System.clearProperty("resilience4j.thread.type");
-
         contextRunner
             .withPropertyValues("resilience4j.thread.type=virtual")
             .run(context -> {
@@ -87,5 +111,47 @@ class ThreadTypeAutoConfigurationTest {
                 ThreadTypeProperties properties = context.getBean(ThreadTypeProperties.class);
                 assertThat(properties.getType()).isEqualTo(ThreadType.VIRTUAL);
             });
+    }
+
+    @Test
+    void aspectFallbackSchedulersUseVirtualThreadsWhenAnnotatedBeanIsCreatedFirst() {
+        // The user bean is registered before the auto-configurations, like a scanned @Service.
+        new ApplicationContextRunner()
+            .withUserConfiguration(AnnotatedService.class)
+            .withConfiguration(AutoConfigurations.of(
+                AopAutoConfiguration.class,
+                RetryAutoConfiguration.class,
+                TimeLimiterAutoConfiguration.class,
+                Resilience4jThreadAutoConfiguration.class))
+            .withPropertyValues("resilience4j.thread.type=virtual")
+            .run(context -> {
+                assertThat(AopUtils.isAopProxy(context.getBean(AnnotatedService.class))).isTrue();
+
+                Thread retryThread = workerThread(
+                    context.getBean(RetryAspect.class), "retryExecutorService");
+                Thread timeLimiterThread = workerThread(
+                    context.getBean(TimeLimiterAspect.class), "timeLimiterExecutorService");
+
+                assertThat(retryThread.getName()).startsWith("RetryAspect-vthread-");
+                assertThat(retryThread.isVirtual()).isTrue();
+                assertThat(timeLimiterThread.getName()).startsWith("TimeLimiterAspect-vthread-");
+                assertThat(timeLimiterThread.isVirtual()).isTrue();
+            });
+    }
+
+    private static Thread workerThread(Object aspect, String executorFieldName) throws Exception {
+        Field field = aspect.getClass().getDeclaredField(executorFieldName);
+        field.setAccessible(true);
+        ScheduledExecutorService executor = (ScheduledExecutorService) field.get(aspect);
+        return executor.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
+    }
+
+    static class AnnotatedService {
+
+        @Retry(name = "threadTypeTest")
+        @TimeLimiter(name = "threadTypeTest")
+        public CompletableFuture<String> call() {
+            return CompletableFuture.completedFuture("ok");
+        }
     }
 }
