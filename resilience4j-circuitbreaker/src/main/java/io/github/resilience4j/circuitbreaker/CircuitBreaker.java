@@ -22,6 +22,7 @@ import io.github.resilience4j.circuitbreaker.event.*;
 import io.github.resilience4j.circuitbreaker.internal.CircuitBreakerStateMachine;
 import io.github.resilience4j.core.EventConsumer;
 import io.github.resilience4j.core.functions.*;
+import io.github.resilience4j.core.lang.Nullable;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -53,7 +54,7 @@ import java.util.stream.Collectors;
  * again. If the failure rate is greater than or equal to the configured threshold, the state changes back to OPEN.
  * If the failure rate is below or equal to the threshold, the state changes back to CLOSED.
  */
-public interface CircuitBreaker {
+public interface CircuitBreaker extends CircuitBreakerPermit {
 
     /**
      * Returns a supplier which is decorated by a CircuitBreaker.
@@ -65,17 +66,17 @@ public interface CircuitBreaker {
      */
     static <T> CheckedSupplier<T> decorateCheckedSupplier(CircuitBreaker circuitBreaker, CheckedSupplier<T> supplier) {
         return () -> {
-            circuitBreaker.acquirePermission();
+            CircuitBreakerPermit permit = circuitBreaker.acquirePermit();
             final long start = circuitBreaker.getCurrentTimestamp();
             try {
                 T result = supplier.get();
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onResult(duration, circuitBreaker.getTimestampUnit(), result);
+                permit.onResult(duration, circuitBreaker.getTimestampUnit(), result);
                 return result;
             } catch (Exception exception) {
                 // Do not handle java.lang.Error
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
+                permit.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
             }
         };
@@ -97,7 +98,8 @@ public interface CircuitBreaker {
 
             final CompletableFuture<T> promise = new CompletableFuture<>();
 
-            if (!circuitBreaker.tryAcquirePermission()) {
+            CircuitBreakerPermit permit = circuitBreaker.tryAcquirePermit();
+            if (permit == null) {
                 promise.completeExceptionally(
                     CallNotPermittedException.createCallNotPermittedException(circuitBreaker));
 
@@ -108,18 +110,18 @@ public interface CircuitBreaker {
                         long duration = circuitBreaker.getCurrentTimestamp() - start;
                         if (throwable != null) {
                             if (throwable instanceof Exception) {
-                                circuitBreaker
+                                permit
                                     .onError(duration, circuitBreaker.getTimestampUnit(), throwable);
                             }
                             promise.completeExceptionally(throwable);
                         } else {
-                            circuitBreaker.onResult(duration, circuitBreaker.getTimestampUnit(), result);
+                            permit.onResult(duration, circuitBreaker.getTimestampUnit(), result);
                             promise.complete(result);
                         }
                     });
                 } catch (Exception exception) {
                     long duration = circuitBreaker.getCurrentTimestamp() - start;
-                    circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
+                    permit.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                     promise.completeExceptionally(exception);
                 }
             }
@@ -137,16 +139,16 @@ public interface CircuitBreaker {
      */
     static CheckedRunnable decorateCheckedRunnable(CircuitBreaker circuitBreaker, CheckedRunnable runnable) {
         return () -> {
-            circuitBreaker.acquirePermission();
+            CircuitBreakerPermit permit = circuitBreaker.acquirePermit();
             final long start = circuitBreaker.getCurrentTimestamp();
             try {
                 runnable.run();
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onSuccess(duration, circuitBreaker.getTimestampUnit());
+                permit.onSuccess(duration, circuitBreaker.getTimestampUnit());
             } catch (Exception exception) {
                 // Do not handle java.lang.Error
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
+                permit.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
             }
         };
@@ -162,17 +164,17 @@ public interface CircuitBreaker {
      */
     static <T> Callable<T> decorateCallable(CircuitBreaker circuitBreaker, Callable<T> callable) {
         return () -> {
-            circuitBreaker.acquirePermission();
+            CircuitBreakerPermit permit = circuitBreaker.acquirePermit();
             final long start = circuitBreaker.getCurrentTimestamp();
             try {
                 T result = callable.call();
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onResult(duration, circuitBreaker.getTimestampUnit(), result);
+                permit.onResult(duration, circuitBreaker.getTimestampUnit(), result);
                 return result;
             } catch (Exception exception) {
                 // Do not handle java.lang.Error
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
+                permit.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
             }
         };
@@ -188,17 +190,17 @@ public interface CircuitBreaker {
      */
     static <T> Supplier<T> decorateSupplier(CircuitBreaker circuitBreaker, Supplier<T> supplier) {
         return () -> {
-            circuitBreaker.acquirePermission();
+            CircuitBreakerPermit permit = circuitBreaker.acquirePermit();
             final long start = circuitBreaker.getCurrentTimestamp();
             try {
                 T result = supplier.get();
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onResult(duration, circuitBreaker.getTimestampUnit(), result);
+                permit.onResult(duration, circuitBreaker.getTimestampUnit(), result);
                 return result;
             } catch (Exception exception) {
                 // Do not handle java.lang.Error
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
+                permit.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
             }
         };
@@ -214,16 +216,16 @@ public interface CircuitBreaker {
      */
     static <T> Consumer<T> decorateConsumer(CircuitBreaker circuitBreaker, Consumer<T> consumer) {
         return (t) -> {
-            circuitBreaker.acquirePermission();
+            CircuitBreakerPermit permit = circuitBreaker.acquirePermit();
             final long start = circuitBreaker.getCurrentTimestamp();
             try {
                 consumer.accept(t);
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onSuccess(duration, circuitBreaker.getTimestampUnit());
+                permit.onSuccess(duration, circuitBreaker.getTimestampUnit());
             } catch (Exception exception) {
                 // Do not handle java.lang.Error
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
+                permit.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
             }
         };
@@ -239,16 +241,16 @@ public interface CircuitBreaker {
      */
     static <T> CheckedConsumer<T> decorateCheckedConsumer(CircuitBreaker circuitBreaker, CheckedConsumer<T> consumer) {
         return (t) -> {
-            circuitBreaker.acquirePermission();
+            CircuitBreakerPermit permit = circuitBreaker.acquirePermit();
             final long start = circuitBreaker.getCurrentTimestamp();
             try {
                 consumer.accept(t);
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onSuccess(duration, circuitBreaker.getTimestampUnit());
+                permit.onSuccess(duration, circuitBreaker.getTimestampUnit());
             } catch (Exception exception) {
                 // Do not handle java.lang.Error
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
+                permit.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
             }
         };
@@ -263,16 +265,16 @@ public interface CircuitBreaker {
      */
     static Runnable decorateRunnable(CircuitBreaker circuitBreaker, Runnable runnable) {
         return () -> {
-            circuitBreaker.acquirePermission();
+            CircuitBreakerPermit permit = circuitBreaker.acquirePermit();
             final long start = circuitBreaker.getCurrentTimestamp();
             try {
                 runnable.run();
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onSuccess(duration, circuitBreaker.getTimestampUnit());
+                permit.onSuccess(duration, circuitBreaker.getTimestampUnit());
             } catch (Exception exception) {
                 // Do not handle java.lang.Error
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
+                permit.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
             }
         };
@@ -290,17 +292,17 @@ public interface CircuitBreaker {
     static <T, R> Function<T, R> decorateFunction(CircuitBreaker circuitBreaker,
         Function<T, R> function) {
         return (T t) -> {
-            circuitBreaker.acquirePermission();
+            CircuitBreakerPermit permit = circuitBreaker.acquirePermit();
             final long start = circuitBreaker.getCurrentTimestamp();
             try {
                 R returnValue = function.apply(t);
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onResult(duration, circuitBreaker.getTimestampUnit(), returnValue);
+                permit.onResult(duration, circuitBreaker.getTimestampUnit(), returnValue);
                 return returnValue;
             } catch (Exception exception) {
                 // Do not handle java.lang.Error
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
+                permit.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
             }
         };
@@ -317,17 +319,17 @@ public interface CircuitBreaker {
      */
     static <T, R> CheckedFunction<T, R> decorateCheckedFunction(CircuitBreaker circuitBreaker, CheckedFunction<T, R> function) {
         return (T t) -> {
-            circuitBreaker.acquirePermission();
+            CircuitBreakerPermit permit = circuitBreaker.acquirePermit();
             final long start = circuitBreaker.getCurrentTimestamp();
             try {
                 R result = function.apply(t);
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onResult(duration, circuitBreaker.getTimestampUnit(), result);
+                permit.onResult(duration, circuitBreaker.getTimestampUnit(), result);
                 return result;
             } catch (Exception exception) {
                 // Do not handle java.lang.Error
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
-                circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
+                permit.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
             }
         };
@@ -412,7 +414,8 @@ public interface CircuitBreaker {
     static <T> Supplier<Future<T>> decorateFuture(CircuitBreaker circuitBreaker,
         Supplier<Future<T>> supplier) {
         return () -> {
-            if (!circuitBreaker.tryAcquirePermission()) {
+            CircuitBreakerPermit permit = circuitBreaker.tryAcquirePermit();
+            if (permit == null) {
                 CompletableFuture<T> promise = new CompletableFuture<>();
                 promise.completeExceptionally(
                     CallNotPermittedException.createCallNotPermittedException(circuitBreaker));
@@ -420,14 +423,34 @@ public interface CircuitBreaker {
             } else {
                 final long start = circuitBreaker.getCurrentTimestamp();
                 try {
-                    return new CircuitBreakerFuture<>(circuitBreaker, supplier.get(), start);
+                    return new CircuitBreakerFuture<>(circuitBreaker, permit, supplier.get(), start);
                 } catch (Exception e) {
                     long duration = circuitBreaker.getCurrentTimestamp() - start;
-                    circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), e);
+                    permit.onError(duration, circuitBreaker.getTimestampUnit(), e);
                     throw e;
                 }
             }
         };
+    }
+
+    /**
+     * Acquires a permit to use for all completion callbacks, or returns null if admission fails.
+     * The built-in breaker binds releases to the state that granted admission. Custom breakers
+     * can override this method to provide the same guarantee.
+     */
+    @Nullable
+    default CircuitBreakerPermit tryAcquirePermit() {
+        return tryAcquirePermission() ? this : null;
+    }
+
+    /**
+     * Acquires a permit to use for all completion callbacks.
+     * @throws CallNotPermittedException if the call is rejected
+     * @see #tryAcquirePermit()
+     */
+    default CircuitBreakerPermit acquirePermit() {
+        acquirePermission();
+        return this;
     }
 
     /**
@@ -440,6 +463,8 @@ public interface CircuitBreaker {
      * the state is HALF_OPEN, the number of allowed test calls is decreased. Important: Make sure
      * to call onSuccess or onError after the call is finished. If the call is cancelled before it
      * is invoked, you have to release the permission again.
+     *
+     * Use {@link #tryAcquirePermit()} to associate a later release with this admission.
      *
      * @return {@code true} if a permission was acquired and {@code false} otherwise
      */
@@ -466,6 +491,8 @@ public interface CircuitBreaker {
      * test calls has been reached. If the state is HALF_OPEN, the number of allowed test calls is
      * decreased. Important: Make sure to call onSuccess or onError after the call is finished. If
      * the call is cancelled before it is invoked, you have to release the permission again.
+     *
+     * Use {@link #acquirePermit()} to associate a later release with this admission.
      *
      * @throws CallNotPermittedException when CircuitBreaker is OPEN or HALF_OPEN and no further
      *                                   test calls are permitted.
@@ -498,7 +525,7 @@ public interface CircuitBreaker {
      * @param durationUnit The duration unit
      * @param result       The result of the protected function
      */
-    void onResult(long duration, TimeUnit durationUnit, Object result);
+    void onResult(long duration, TimeUnit durationUnit, @Nullable Object result);
 
     /**
      * Returns the circuit breaker to its original closed state, losing statistics.
@@ -1047,16 +1074,18 @@ public interface CircuitBreaker {
     final class CircuitBreakerFuture<T> implements Future<T> {
 
         private final Future<T> future;
-        private final OnceConsumer<CircuitBreaker> onceToCircuitbreaker;
+        private final CircuitBreaker circuitBreaker;
+        private final OnceConsumer<CircuitBreakerPermit> onceToPermit;
         private final long start;
 
         CircuitBreakerFuture(CircuitBreaker circuitBreaker, Future<T> future) {
-            this(circuitBreaker, future, circuitBreaker.getCurrentTimestamp());
+            this(circuitBreaker, circuitBreaker.acquirePermit(), future, circuitBreaker.getCurrentTimestamp());
         }
 
-        CircuitBreakerFuture(CircuitBreaker circuitBreaker, Future<T> future, long start) {
+        CircuitBreakerFuture(CircuitBreaker circuitBreaker, CircuitBreakerPermit permit, Future<T> future, long start) {
             Objects.requireNonNull(future, "Non null Future is required to decorate");
-            this.onceToCircuitbreaker = OnceConsumer.of(circuitBreaker);
+            this.circuitBreaker = circuitBreaker;
+            this.onceToPermit = OnceConsumer.of(permit);
             this.future = future;
             this.start = start;
         }
@@ -1080,17 +1109,17 @@ public interface CircuitBreaker {
         public T get() throws InterruptedException, ExecutionException {
             try {
                 T v = future.get();
-                onceToCircuitbreaker
-                    .applyOnce(cb ->
-                        cb.onResult(cb.getCurrentTimestamp() - start, cb.getTimestampUnit(), v)
+                onceToPermit
+                    .applyOnce(permit ->
+                        permit.onResult(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), v)
                     );
                 return v;
             } catch (CancellationException | InterruptedException e) {
-                onceToCircuitbreaker.applyOnce(cb -> cb.releasePermission());
+                onceToPermit.applyOnce(CircuitBreakerPermit::releasePermission);
                 throw e;
             } catch (Exception e) {
-                onceToCircuitbreaker.applyOnce(
-                    cb -> cb.onError(cb.getCurrentTimestamp() - start, cb.getTimestampUnit(), e));
+                onceToPermit.applyOnce(
+                    permit -> permit.onError(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), e));
                 throw e;
             }
         }
@@ -1100,17 +1129,17 @@ public interface CircuitBreaker {
             throws InterruptedException, ExecutionException, TimeoutException {
             try {
                 T v = future.get(timeout, unit);
-                onceToCircuitbreaker
-                    .applyOnce(cb ->
-                        cb.onResult(cb.getCurrentTimestamp()  - start, cb.getTimestampUnit(), v)
+                onceToPermit
+                    .applyOnce(permit ->
+                        permit.onResult(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), v)
                     );
                 return v;
             } catch (CancellationException | InterruptedException e) {
-                onceToCircuitbreaker.applyOnce(CircuitBreaker::releasePermission);
+                onceToPermit.applyOnce(CircuitBreakerPermit::releasePermission);
                 throw e;
             } catch (Exception e) {
-                onceToCircuitbreaker.applyOnce(
-                    cb -> cb.onError(cb.getCurrentTimestamp() - start, cb.getTimestampUnit(), e));
+                onceToPermit.applyOnce(
+                    permit -> permit.onError(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), e));
                 throw e;
             }
         }

@@ -17,6 +17,7 @@ package io.github.resilience4j.reactor.circuitbreaker.operator;
 
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerPermit;
 import io.github.resilience4j.test.HelloWorldService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,8 +48,21 @@ class MonoCircuitBreakerTest {
     }
 
     @Test
+    void cancellationReleasesThePermitAcquiredForThisSubscription() {
+        CircuitBreakerPermit permit = mock(CircuitBreakerPermit.class);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(permit);
+
+        StepVerifier.create(Mono.never().transformDeferred(CircuitBreakerOperator.of(circuitBreaker)))
+            .thenCancel()
+            .verify();
+
+        then(permit).should().releasePermission();
+        then(circuitBreaker).should(never()).releasePermission();
+    }
+
+    @Test
     void shouldSubscribeToMonoJust() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(helloWorldService.returnHelloWorld()).willReturn("Hello World");
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
@@ -67,7 +81,7 @@ class MonoCircuitBreakerTest {
 
     @Test
     void shouldSubscribeToMonoFromCallable() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(helloWorldService.returnHelloWorld()).willReturn("Hello World");
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
@@ -86,7 +100,7 @@ class MonoCircuitBreakerTest {
 
     @Test
     void shouldSubscribeToMonoFromCallableMultipleTimes() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(helloWorldService.returnHelloWorld()).willReturn("Hello World");
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
@@ -108,7 +122,7 @@ class MonoCircuitBreakerTest {
 
     @Test
     void emptyMonoShouldBeSuccessful() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -124,7 +138,7 @@ class MonoCircuitBreakerTest {
 
     @Test
     void shouldPropagateError() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -141,7 +155,7 @@ class MonoCircuitBreakerTest {
 
     @Test
     void shouldEmitCallNotPermittedExceptionEvenWhenErrorDuringSubscribe() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
 
         StepVerifier.create(
             Mono.error(new IOException("BAM!"))
@@ -156,7 +170,7 @@ class MonoCircuitBreakerTest {
 
     @Test
     void shouldEmitErrorWithCircuitBreakerOpenException() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
 
         StepVerifier.create(
             Mono.just("Event")
@@ -171,7 +185,7 @@ class MonoCircuitBreakerTest {
 
     @Test
     void shouldReleasePermissionOnCancel() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
 
         StepVerifier.create(
             Mono.just("Event")
@@ -189,7 +203,7 @@ class MonoCircuitBreakerTest {
 
     @Test
     void shouldNotSubscribeToMonoFromCallable() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
         given(helloWorldService.returnHelloWorld()).willReturn("Hello World");
 
         StepVerifier.create(
@@ -207,7 +221,7 @@ class MonoCircuitBreakerTest {
 
     @Test
     void shouldRecordSuccessWhenUsingToFuture() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
 
         try {
             Mono.just("Event")

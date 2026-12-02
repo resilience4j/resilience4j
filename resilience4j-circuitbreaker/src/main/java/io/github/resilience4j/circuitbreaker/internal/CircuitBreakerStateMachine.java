@@ -21,6 +21,7 @@ package io.github.resilience4j.circuitbreaker.internal;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerPermit;
 import io.github.resilience4j.circuitbreaker.ResultRecordedAsFailureException;
 import io.github.resilience4j.circuitbreaker.event.*;
 import io.github.resilience4j.core.EventConsumer;
@@ -169,11 +170,26 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
 
     @Override
     public boolean tryAcquirePermission() {
-        boolean callPermitted = stateReference.get().tryAcquirePermission();
-        if (!callPermitted) {
+        return tryAcquirePermit() != null;
+    }
+
+    @Override
+    @Nullable
+    public CircuitBreakerPermit tryAcquirePermit() {
+        CircuitBreakerPermit permit = stateReference.get().tryAcquirePermit();
+        if (permit == null) {
             publishCallNotPermittedEvent();
         }
-        return callPermitted;
+        return permit;
+    }
+
+    @Override
+    public CircuitBreakerPermit acquirePermit() {
+        CircuitBreakerPermit permit = tryAcquirePermit();
+        if (permit == null) {
+            throw CallNotPermittedException.createCallNotPermittedException(this);
+        }
+        return permit;
     }
 
     @Override
@@ -193,31 +209,35 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
 
     @Override
     public void onError(long duration, TimeUnit durationUnit, Throwable throwable) {
+        onError(this, duration, durationUnit, throwable);
+    }
+
+    private void onError(CircuitBreakerPermit permit, long duration, TimeUnit durationUnit, Throwable throwable) {
         // Handle the case if the completable future throws a CompletionException wrapping the original exception
         // where original exception is the one to retry not the CompletionException.
         if (throwable instanceof CompletionException || throwable instanceof ExecutionException) {
             Throwable cause = throwable.getCause();
-            handleThrowable(duration, durationUnit, cause);
+            handleThrowable(permit, duration, durationUnit, cause);
         } else {
-            handleThrowable(duration, durationUnit, throwable);
+            handleThrowable(permit, duration, durationUnit, throwable);
         }
     }
 
-    private void handleThrowable(long duration, TimeUnit durationUnit, Throwable throwable) {
-        if (evaluatePredicate(circuitBreakerConfig.getIgnoreExceptionPredicate(), throwable)) {
+    private void handleThrowable(CircuitBreakerPermit permit, long duration, TimeUnit durationUnit, Throwable throwable) {
+        if (evaluatePredicate(permit, circuitBreakerConfig.getIgnoreExceptionPredicate(), throwable)) {
             LOG.debug("CircuitBreaker '{}' ignored an exception:", name, throwable);
-            releasePermission();
+            permit.releasePermission();
             publishCircuitIgnoredErrorEvent(name, duration, durationUnit, throwable);
             return;
         }
-        if (evaluatePredicate(circuitBreakerConfig.getRecordExceptionPredicate(), throwable)) {
+        if (evaluatePredicate(permit, circuitBreakerConfig.getRecordExceptionPredicate(), throwable)) {
             LOG.debug("CircuitBreaker '{}' recorded an exception as failure:", name, throwable);
             publishCircuitErrorEvent(name, duration, durationUnit, throwable);
-            stateReference.get().onError(duration, durationUnit, throwable);
+            stateReference.get().recordError(duration, durationUnit, throwable);
         } else {
             LOG.debug("CircuitBreaker '{}' recorded an exception as success:", name, throwable);
             publishSuccessEvent(duration, durationUnit);
-            stateReference.get().onSuccess(duration, durationUnit);
+            stateReference.get().recordSuccess(duration, durationUnit);
         }
         handlePossibleTransition(Either.right(throwable));
     }
@@ -226,16 +246,20 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
     public void onSuccess(long duration, TimeUnit durationUnit) {
         LOG.debug("CircuitBreaker '{}' succeeded:", name);
         publishSuccessEvent(duration, durationUnit);
-        stateReference.get().onSuccess(duration, durationUnit);
+        stateReference.get().recordSuccess(duration, durationUnit);
     }
 
     @Override
     public void onResult(long duration, TimeUnit durationUnit, @Nullable Object result) {
-        if (result != null && evaluatePredicate(circuitBreakerConfig.getRecordResultPredicate(), result)) {
+        onResult(this, duration, durationUnit, result);
+    }
+
+    private void onResult(CircuitBreakerPermit permit, long duration, TimeUnit durationUnit, @Nullable Object result) {
+        if (result != null && evaluatePredicate(permit, circuitBreakerConfig.getRecordResultPredicate(), result)) {
             LOG.debug("CircuitBreaker '{}' recorded a result type '{}' as failure:", name, result.getClass());
             ResultRecordedAsFailureException failure = new ResultRecordedAsFailureException(name, result);
             publishCircuitErrorEvent(name, duration, durationUnit, failure);
-            stateReference.get().onError(duration, durationUnit, failure);
+            stateReference.get().recordError(duration, durationUnit, failure);
         } else {
             onSuccess(duration, durationUnit);
             if (result != null) {
@@ -251,11 +275,11 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
      * CircuitBreaker with a permanently lost permit (most visibly wedging the HALF_OPEN state). The
      * exception thrown by the predicate is rethrown so the caller still observes the failure.
      */
-    private <T> boolean evaluatePredicate(Predicate<T> predicate, T value) {
+    private <T> boolean evaluatePredicate(CircuitBreakerPermit permit, Predicate<T> predicate, T value) {
         try {
             return predicate.test(value);
         } catch (Exception predicateException) {
-            releasePermission();
+            permit.releasePermission();
             throw predicateException;
         }
     }
@@ -480,39 +504,57 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         };
     }
 
-    private interface CircuitBreakerState {
+    private abstract class CircuitBreakerState implements CircuitBreakerPermit {
 
-        boolean tryAcquirePermission();
+        @Nullable
+        CircuitBreakerPermit tryAcquirePermit() {
+            return tryAcquirePermission() ? this : null;
+        }
 
-        void acquirePermission();
+        @Override
+        public void onError(long duration, TimeUnit durationUnit, Throwable throwable) {
+            CircuitBreakerStateMachine.this.onError(this, duration, durationUnit, throwable);
+        }
 
-        void releasePermission();
+        @Override
+        public void onResult(long duration, TimeUnit durationUnit, @Nullable Object result) {
+            CircuitBreakerStateMachine.this.onResult(this, duration, durationUnit, result);
+        }
 
-        void onError(long duration, TimeUnit durationUnit, Throwable throwable);
+        @Override
+        public void onSuccess(long duration, TimeUnit durationUnit) {
+            CircuitBreakerStateMachine.this.onSuccess(duration, durationUnit);
+        }
 
-        void onSuccess(long duration, TimeUnit durationUnit);
+        abstract boolean tryAcquirePermission();
 
-        void handlePossibleTransition(CircuitBreakerConfig.TransitionCheckResult result);
+        abstract void acquirePermission();
 
-        int attempts();
+        abstract void recordError(long duration, TimeUnit durationUnit, Throwable throwable);
 
-        CircuitBreaker.State getState();
+        abstract void recordSuccess(long duration, TimeUnit durationUnit);
 
-        CircuitBreakerMetrics getMetrics();
+        abstract void handlePossibleTransition(CircuitBreakerConfig.TransitionCheckResult result);
+
+        abstract int attempts();
+
+        abstract CircuitBreaker.State getState();
+
+        abstract CircuitBreakerMetrics getMetrics();
 
         /**
          * Should the CircuitBreaker in this state publish events
          *
          * @return a boolean signaling if the events should be published
          */
-        default boolean shouldPublishEvents(CircuitBreakerEvent event) {
+        boolean shouldPublishEvents(CircuitBreakerEvent event) {
             return event.getEventType().forcePublish || getState().allowPublish;
         }
 
         /**
          * This method is invoked before transit to other CircuitBreakerState.
          */
-        default void preTransitionHook() {
+        void preTransitionHook() {
             // noOp
         }
     }
@@ -591,7 +633,7 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
     }
 
-    private class ClosedState implements CircuitBreakerState {
+    private class ClosedState extends CircuitBreakerState {
 
         private final CircuitBreakerMetrics circuitBreakerMetrics;
         private final AtomicBoolean isClosed;
@@ -625,13 +667,13 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         @Override
-        public void onError(long duration, TimeUnit durationUnit, Throwable throwable) {
+        public void recordError(long duration, TimeUnit durationUnit, Throwable throwable) {
             // CircuitBreakerMetrics is thread-safe
             checkIfThresholdsExceeded(circuitBreakerMetrics.onError(duration, durationUnit));
         }
 
         @Override
-        public void onSuccess(long duration, TimeUnit durationUnit) {
+        public void recordSuccess(long duration, TimeUnit durationUnit) {
             // CircuitBreakerMetrics is thread-safe
             checkIfThresholdsExceeded(circuitBreakerMetrics.onSuccess(duration, durationUnit));
         }
@@ -684,7 +726,7 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
     }
 
-    private class OpenState implements CircuitBreakerState {
+    private class OpenState extends CircuitBreakerState {
 
         private final int attempts;
         private final Instant retryAfterWaitDuration;
@@ -738,20 +780,24 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
          */
         @Override
         public boolean tryAcquirePermission() {
-            // Thread-safe
+            return tryAcquirePermit() != null;
+        }
+
+        @Override
+        @Nullable
+        CircuitBreakerPermit tryAcquirePermit() {
             if (clock.instant().isAfter(retryAfterWaitDuration)) {
                 toHalfOpenState();
                 // Check if the call is allowed to run in HALF_OPEN state after state transition
-                // super.tryAcquirePermission() doesn't work right that's why the code is copied
-                boolean callPermitted = stateReference.get().tryAcquirePermission();
-                if (!callPermitted) {
+                CircuitBreakerPermit permit = stateReference.get().tryAcquirePermit();
+                if (permit == null) {
                     publishCallNotPermittedEvent();
                     circuitBreakerMetrics.onCallNotPermitted();
                 }
-                return callPermitted;
+                return permit;
             }
             circuitBreakerMetrics.onCallNotPermitted();
-            return false;
+            return null;
         }
 
         @Override
@@ -771,7 +817,7 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
          * Should never be called when tryAcquirePermission returns false.
          */
         @Override
-        public void onError(long duration, TimeUnit durationUnit, Throwable throwable) {
+        public void recordError(long duration, TimeUnit durationUnit, Throwable throwable) {
             // Could be called when Thread 1 invokes acquirePermission when the state is CLOSED, but in the meantime another
             // Thread 2 calls onError and the state changes from CLOSED to OPEN before Thread 1 calls onError.
             // But the onError event should still be recorded, even if it happened after the state transition.
@@ -782,7 +828,7 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
          * Should never be called when tryAcquirePermission returns false.
          */
         @Override
-        public void onSuccess(long duration, TimeUnit durationUnit) {
+        public void recordSuccess(long duration, TimeUnit durationUnit) {
             // Could be called when Thread 1 invokes acquirePermission when the state is CLOSED, but in the meantime another
             // Thread 2 calls onError and the state changes from CLOSED to OPEN before Thread 1 calls onSuccess.
             // But the onSuccess event should still be recorded, even if it happened after the state transition.
@@ -837,7 +883,7 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
 
     }
 
-    private class DisabledState implements CircuitBreakerState {
+    private class DisabledState extends CircuitBreakerState {
 
         private final CircuitBreakerMetrics circuitBreakerMetrics;
 
@@ -870,12 +916,12 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         @Override
-        public void onError(long duration, TimeUnit durationUnit, Throwable throwable) {
+        public void recordError(long duration, TimeUnit durationUnit, Throwable throwable) {
             // noOp
         }
 
         @Override
-        public void onSuccess(long duration, TimeUnit durationUnit) {
+        public void recordSuccess(long duration, TimeUnit durationUnit) {
             // noOp
         }
 
@@ -906,7 +952,7 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
     }
 
-    private class MetricsOnlyState implements CircuitBreakerState {
+    private class MetricsOnlyState extends CircuitBreakerState {
 
         private final CircuitBreakerMetrics circuitBreakerMetrics;
         private final AtomicBoolean isFailureRateExceeded;
@@ -943,12 +989,12 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         @Override
-        public void onError(long duration, TimeUnit durationUnit, Throwable throwable) {
+        public void recordError(long duration, TimeUnit durationUnit, Throwable throwable) {
             checkIfThresholdsExceeded(circuitBreakerMetrics.onError(duration, durationUnit));
         }
 
         @Override
-        public void onSuccess(long duration, TimeUnit durationUnit) {
+        public void recordSuccess(long duration, TimeUnit durationUnit) {
             checkIfThresholdsExceeded(circuitBreakerMetrics.onSuccess(duration, durationUnit));
         }
 
@@ -1003,7 +1049,7 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
     }
 
-    private class ForcedOpenState implements CircuitBreakerState {
+    private class ForcedOpenState extends CircuitBreakerState {
 
         private final CircuitBreakerMetrics circuitBreakerMetrics;
         private final int attempts;
@@ -1040,7 +1086,7 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
          * Should never be called when tryAcquirePermission returns false.
          */
         @Override
-        public void onError(long duration, TimeUnit durationUnit, Throwable throwable) {
+        public void recordError(long duration, TimeUnit durationUnit, Throwable throwable) {
             // noOp
         }
 
@@ -1048,7 +1094,7 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
          * Should never be called when tryAcquirePermission returns false.
          */
         @Override
-        public void onSuccess(long duration, TimeUnit durationUnit) {
+        public void recordSuccess(long duration, TimeUnit durationUnit) {
             // noOp
         }
 
@@ -1076,7 +1122,7 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
     }
 
-    private class HalfOpenState implements CircuitBreakerState {
+    private class HalfOpenState extends CircuitBreakerState {
 
         private final AtomicInteger permittedNumberOfCalls;
         private final AtomicBoolean isHalfOpen;
@@ -1158,13 +1204,13 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         @Override
-        public void onError(long duration, TimeUnit durationUnit, Throwable throwable) {
+        public void recordError(long duration, TimeUnit durationUnit, Throwable throwable) {
             // CircuitBreakerMetrics is thread-safe
             checkIfThresholdsExceeded(circuitBreakerMetrics.onError(duration, durationUnit));
         }
 
         @Override
-        public void onSuccess(long duration, TimeUnit durationUnit) {
+        public void recordSuccess(long duration, TimeUnit durationUnit) {
             // CircuitBreakerMetrics is thread-safe
             checkIfThresholdsExceeded(circuitBreakerMetrics.onSuccess(duration, durationUnit));
         }

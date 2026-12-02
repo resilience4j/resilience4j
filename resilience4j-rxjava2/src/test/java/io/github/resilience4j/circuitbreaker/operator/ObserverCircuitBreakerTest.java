@@ -25,7 +25,7 @@ class ObserverCircuitBreakerTest {
 
     @Test
     void shouldSubscribeToObservableJust() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -41,7 +41,7 @@ class ObserverCircuitBreakerTest {
 
     @Test
     void shouldPropagateError() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -59,7 +59,7 @@ class ObserverCircuitBreakerTest {
 
     @Test
     void shouldEmitErrorWithCallNotPermittedException() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
 
         Observable.just("Event 1", "Event 2")
             .compose(CircuitBreakerOperator.of(circuitBreaker))
@@ -75,7 +75,7 @@ class ObserverCircuitBreakerTest {
 
     @Test
     void shouldReleasePermissionOnCancel() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
 
         Observable.just(1)
             .delay(1, TimeUnit.DAYS)

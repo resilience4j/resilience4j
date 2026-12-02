@@ -48,18 +48,18 @@ import kotlin.coroutines.coroutineContext
  */
 fun <T> Flow<T>.circuitBreaker(circuitBreaker: CircuitBreaker): Flow<T> =
     flow {
-        circuitBreaker.acquirePermission()
+        val permit = circuitBreaker.acquirePermit()
 
         val start = System.nanoTime()
         val source = this@circuitBreaker.onCompletion { e ->
             when {
-                isCancellation(coroutineContext, e) -> circuitBreaker
+                isCancellation(coroutineContext, e) -> permit
                     .releasePermission()
 
-                e == null -> circuitBreaker
+                e == null -> permit
                     .onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS)
 
-                else -> circuitBreaker
+                else -> permit
                     .onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, e)
             }
         }
