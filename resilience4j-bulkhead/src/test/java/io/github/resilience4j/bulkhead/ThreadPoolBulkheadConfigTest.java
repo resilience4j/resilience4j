@@ -271,6 +271,70 @@ class ThreadPoolBulkheadConfigTest {
         assertThat(derivedConfig.isWritableStackTraceEnabled()).isFalse();
     }
 
+    @Test
+    void buildShouldReturnANewConfigEachTime() {
+        ThreadPoolBulkheadConfig.Builder builder = ThreadPoolBulkheadConfig.custom()
+            .maxThreadPoolSize(2)
+            .coreThreadPoolSize(1)
+            .contextPropagator(new TestCtxPropagator());
+        ThreadPoolBulkheadConfig first = builder.build();
+
+        ThreadPoolBulkheadConfig second = builder.maxThreadPoolSize(8).build();
+
+        assertThat(second).isNotSameAs(first);
+        // the first config must not pick up changes made to the builder after it was built
+        assertThat(first.getMaxThreadPoolSize()).isEqualTo(2);
+        assertThat(second.getMaxThreadPoolSize()).isEqualTo(8);
+        // and building again must not add the propagator a second time
+        assertThat(first.getContextPropagator()).hasSize(1);
+        assertThat(second.getContextPropagator()).hasSize(1);
+    }
+
+    @Test
+    void repeatedBuildShouldNotDuplicateContextPropagatorClasses() {
+        ThreadPoolBulkheadConfig.Builder builder = ThreadPoolBulkheadConfig.custom()
+            .contextPropagator(TestCtxPropagator2.class);
+
+        ThreadPoolBulkheadConfig first = builder.build();
+        ThreadPoolBulkheadConfig second = builder.build();
+
+        assertThat(first.getContextPropagator()).hasSize(1);
+        assertThat(second.getContextPropagator()).hasSize(1);
+    }
+
+    @Test
+    void repeatedBuildFromBaseShouldStillAppendToTheBasePropagators() {
+        ThreadPoolBulkheadConfig baseConfig = ThreadPoolBulkheadConfig.custom()
+            .contextPropagator(TestCtxPropagator2.class)
+            .build();
+        ThreadPoolBulkheadConfig.Builder builder = ThreadPoolBulkheadConfig.from(baseConfig)
+            .contextPropagator(new TestCtxPropagator());
+
+        ThreadPoolBulkheadConfig first = builder.build();
+        ThreadPoolBulkheadConfig second = builder.build();
+
+        for (ThreadPoolBulkheadConfig config : List.of(first, second)) {
+            assertThat(config.getContextPropagator())
+                .extracting(propagator -> (Object) propagator.getClass())
+                .containsExactly(TestCtxPropagator2.class, TestCtxPropagator.class);
+        }
+        assertThat(baseConfig.getContextPropagator()).hasSize(1);
+    }
+
+    @Test
+    void failedBuildShouldNotChangeTheNextBuild() {
+        ThreadPoolBulkheadConfig.Builder builder = ThreadPoolBulkheadConfig.custom()
+            .maxThreadPoolSize(1)
+            .coreThreadPoolSize(2)
+            .contextPropagator(new TestCtxPropagator());
+        assertThatThrownBy(builder::build).isInstanceOf(IllegalArgumentException.class);
+
+        ThreadPoolBulkheadConfig config = builder.maxThreadPoolSize(4).build();
+
+        assertThat(config.getMaxThreadPoolSize()).isEqualTo(4);
+        assertThat(config.getContextPropagator()).hasSize(1);
+    }
+
     public static class TestCtxPropagator implements ContextPropagator<Object> {
 
         @Override
