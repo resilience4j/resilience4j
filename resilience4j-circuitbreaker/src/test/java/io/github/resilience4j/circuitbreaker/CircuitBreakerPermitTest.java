@@ -19,6 +19,7 @@ package io.github.resilience4j.circuitbreaker;
 import com.statemachinesystems.mockclock.MockClock;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.time.ZoneId;
 import java.util.concurrent.CancellationException;
@@ -38,6 +39,35 @@ class CircuitBreakerPermitTest {
         .permittedNumberOfCallsInHalfOpenState(1)
         .ignoreExceptions(IllegalArgumentException.class)
         .build());
+
+    /**
+     * Regression test for issue #2602, ported from the report to the permit API.
+     */
+    @Test
+    void ignoredExceptionFromCallPermittedWhileClosedShouldNotAddHalfOpenPermit() {
+        CircuitBreaker circuitBreaker = CircuitBreaker.of("issue2602", CircuitBreakerConfig.custom()
+            .slidingWindowSize(2)
+            .minimumNumberOfCalls(1)
+            .failureRateThreshold(50)
+            .waitDurationInOpenState(Duration.ofMinutes(1))
+            .permittedNumberOfCallsInHalfOpenState(1)
+            .ignoreExceptions(IllegalArgumentException.class)
+            .build());
+
+        CircuitBreakerPermit callA = circuitBreaker.tryAcquirePermit();
+        CircuitBreakerPermit callB = circuitBreaker.tryAcquirePermit();
+        assertThat(callA).isNotNull();
+        assertThat(callB).isNotNull();
+        callB.onError(0, MILLISECONDS, new IOException());
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        circuitBreaker.transitionToHalfOpenState();
+        assertThat(circuitBreaker.tryAcquirePermit()).isNotNull(); // trial call C
+        assertThat(circuitBreaker.tryAcquirePermit()).isNull(); // D rejected
+
+        callA.onError(0, MILLISECONDS, new IllegalArgumentException()); // A ends, ignored
+
+        assertThat(circuitBreaker.tryAcquirePermit()).isNull(); // E rejected, C still running
+    }
 
     @Test
     void ignoredCompletionReturnsPermissionOnlyToItsIssuingState() {

@@ -478,6 +478,13 @@ public interface CircuitBreaker extends CircuitBreakerPermit {
      * {@link CircuitBreaker#onError(long, TimeUnit, Throwable)} to signal a completed or failed call.
      * <p>
      * If the state is HALF_OPEN, the number of allowed test calls is increased by one.
+     * <p>
+     * This method releases to the state that is current when it is called, not to the state that
+     * admitted the call. If the circuit breaker changed state while the call was in flight, a call
+     * admitted while CLOSED can add a permit to a later HALF_OPEN state. To return the permission
+     * to the state that admitted the call, acquire it with {@link #tryAcquirePermit()} or
+     * {@link #acquirePermit()} and call {@link CircuitBreakerPermit#releasePermission()} on the
+     * returned permit.
      */
     void releasePermission();
 
