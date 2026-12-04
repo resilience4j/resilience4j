@@ -1033,8 +1033,12 @@ public class CircuitBreakerConfig implements Serializable {
 
 
             if (ignoreExceptionsPrecedenceEnabled) {
+                // Create the ignore predicate now, not inside the lambda: calling
+                // createIgnoreFailurePredicate() on each test read this builder's current
+                // ignore settings, so changing the builder after build() changed the built config.
+                Predicate<Throwable> ignorePredicate = createIgnoreFailurePredicate();
                 return throwable ->
-                        !createIgnoreFailurePredicate().test(throwable) &&
+                        !ignorePredicate.test(throwable) &&
                                 baseRecordExceptionPredicate.test(throwable);
             }
             return baseRecordExceptionPredicate;
