@@ -30,6 +30,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.cache.processor.EntryProcessor;
+import javax.cache.processor.EntryProcessorException;
 import javax.cache.processor.MutableEntry;
 import java.io.Serializable;
 import java.util.Optional;
@@ -88,6 +89,12 @@ public class CacheImpl<K, V> implements Cache<K, V> {
         try {
             return cache.invoke(cacheKey, new ComputeIfAbsent<>(supplier));
         } catch (Exception exception) {
+            Throwable processorFailure = exception instanceof EntryProcessorException
+                ? exception.getCause()
+                : exception;
+            if (processorFailure instanceof SupplierException) {
+                throw new RuntimeException(processorFailure.getCause());
+            }
             LOG.warn("Failed to put a value into Cache {}", getName(), exception);
             onError(exception);
         }
@@ -195,9 +202,24 @@ public class CacheImpl<K, V> implements Cache<K, V> {
             if (entry.exists()) {
                 return entry.getValue();
             }
-            V value = supplier.unchecked().get();
-            entry.setValue(value);
+            V value;
+            try {
+                value = supplier.unchecked().get();
+            } catch (Exception exception) {
+                throw new SupplierException(exception);
+            }
+            if (value != null) {
+                entry.setValue(value);
+            }
             return value;
+        }
+    }
+
+    private static final class SupplierException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private SupplierException(Exception cause) {
+            super(cause);
         }
     }
 }
