@@ -23,20 +23,27 @@ import io.github.resilience4j.core.functions.CheckedFunction;
 import io.reactivex.subscribers.TestSubscriber;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
 
 import javax.cache.processor.EntryProcessor;
+import javax.cache.processor.EntryProcessorException;
 import javax.cache.processor.MutableEntry;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import static io.github.resilience4j.adapter.RxJava2Adapter.toFlowable;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 class CacheTest {
 
@@ -178,6 +185,53 @@ class CacheTest {
         testSubscriber
             .assertValueCount(2)
             .assertValues(CacheEvent.Type.ERROR, CacheEvent.Type.ERROR);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void shouldNotRetryFailingSupplierOnCacheMiss(boolean wrapProcessorFailure) {
+        CacheInvokeAnswer processor = new CacheInvokeAnswer();
+        given(cache.invoke(eq("testKey"), any())).willAnswer(invocation -> {
+            try {
+                return processor.answer(invocation);
+            } catch (RuntimeException exception) {
+                if (wrapProcessorFailure) {
+                    throw new EntryProcessorException(exception);
+                }
+                throw exception;
+            }
+        });
+        Cache<String, String> cacheContext = Cache.of(cache);
+        TestSubscriber<CacheEvent.Type> events = toFlowable(cacheContext.getEventPublisher())
+            .map(CacheEvent::getEventType)
+            .test();
+        AtomicInteger calls = new AtomicInteger();
+        IllegalStateException failure = new IllegalStateException("backend failed");
+
+        assertThatThrownBy(() -> cacheContext.computeIfAbsent("testKey", () -> {
+            calls.incrementAndGet();
+            throw failure;
+        })).hasCause(failure);
+
+        assertThat(calls).hasValue(1);
+        events.assertValues(CacheEvent.Type.CACHE_MISS);
+    }
+
+    @Test
+    void shouldNotStoreNullOnCacheMiss() {
+        CacheInvokeAnswer processor = new CacheInvokeAnswer();
+        given(cache.invoke(eq("testKey"), any())).willAnswer(processor);
+        Cache<String, String> cacheContext = Cache.of(cache);
+        AtomicInteger calls = new AtomicInteger();
+
+        String result = cacheContext.computeIfAbsent("testKey", () -> {
+            calls.incrementAndGet();
+            return null;
+        });
+
+        assertThat(result).isNull();
+        assertThat(calls).hasValue(1);
+        verify(processor.mutableEntry, never()).setValue(any());
     }
 
     private static class CacheInvokeAnswer implements Answer<String> {
