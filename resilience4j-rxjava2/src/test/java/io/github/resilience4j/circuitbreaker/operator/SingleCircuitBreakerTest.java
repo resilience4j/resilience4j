@@ -25,7 +25,7 @@ class SingleCircuitBreakerTest {
 
     @Test
     void shouldSubscribeToSingleJust() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -41,7 +41,7 @@ class SingleCircuitBreakerTest {
 
     @Test
     void shouldSubscribeToMonoFromCallableMultipleTimes() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(helloWorldService.returnHelloWorld()).willReturn("Hello World");
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
@@ -60,7 +60,7 @@ class SingleCircuitBreakerTest {
 
     @Test
     void shouldNotSubscribeToSingleFromCallable() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
         given(helloWorldService.returnHelloWorld()).willReturn("Hello World");
 
         Single.fromCallable(() -> helloWorldService.returnHelloWorld())
@@ -78,7 +78,7 @@ class SingleCircuitBreakerTest {
 
     @Test
     void shouldPropagateError() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -96,7 +96,7 @@ class SingleCircuitBreakerTest {
 
     @Test
     void shouldEmitErrorWithCallNotPermittedException() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
 
         Single.just(1)
             .compose(CircuitBreakerOperator.of(circuitBreaker))
@@ -112,7 +112,7 @@ class SingleCircuitBreakerTest {
 
     @Test
     void shouldReleasePermissionOnCancel() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
 
         Single.just(1)
             .delay(1, TimeUnit.DAYS)

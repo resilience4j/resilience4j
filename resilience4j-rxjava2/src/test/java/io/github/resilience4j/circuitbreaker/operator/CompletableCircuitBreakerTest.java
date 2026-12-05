@@ -25,7 +25,7 @@ class CompletableCircuitBreakerTest {
 
     @Test
     void shouldSubscribeToCompletable() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -42,7 +42,7 @@ class CompletableCircuitBreakerTest {
 
     @Test
     void shouldPropagateAndMarkError() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -60,7 +60,7 @@ class CompletableCircuitBreakerTest {
 
     @Test
     void shouldEmitErrorWithCallNotPermittedException() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
 
         Completable.complete()
             .compose(CircuitBreakerOperator.of(circuitBreaker))

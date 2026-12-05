@@ -148,7 +148,7 @@ class ReactorOperatorFallbackDecoratorTest {
 
     @Test
     void shouldFallbackOnCircuitOpen() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
 
         StepVerifier.create(
                 Flux.<String>error(new IOException("BAM!"))

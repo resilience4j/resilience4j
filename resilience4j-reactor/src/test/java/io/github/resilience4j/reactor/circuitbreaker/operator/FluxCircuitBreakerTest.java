@@ -41,7 +41,7 @@ class FluxCircuitBreakerTest {
 
     @Test
     void shouldSubscribeToFluxJust() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -59,7 +59,7 @@ class FluxCircuitBreakerTest {
 
     @Test
     void shouldPropagateError() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -76,7 +76,7 @@ class FluxCircuitBreakerTest {
 
     @Test
     void shouldPropagateErrorWhenErrorNotOnSubscribe() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -93,7 +93,7 @@ class FluxCircuitBreakerTest {
 
     @Test
     void shouldSubscribeToMonoJustTwice() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -111,7 +111,7 @@ class FluxCircuitBreakerTest {
 
     @Test
     void shouldEmitErrorWithCircuitBreakerOpenException() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
 
         StepVerifier.create(
             Flux.just("Event 1", "Event 2")
@@ -126,7 +126,7 @@ class FluxCircuitBreakerTest {
 
     @Test
     void shouldEmitCircuitBreakerOpenExceptionEvenWhenErrorNotOnSubscribe() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
 
         StepVerifier.create(
             Flux.error(new IOException("BAM!"), true)
@@ -141,7 +141,7 @@ class FluxCircuitBreakerTest {
 
     @Test
     void shouldEmitCircuitBreakerOpenExceptionEvenWhenErrorDuringSubscribe() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
 
         StepVerifier.create(
             Flux.error(new IOException("BAM!"))
@@ -156,7 +156,7 @@ class FluxCircuitBreakerTest {
 
     @Test
     void shouldReleasePermissionOnCancel() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
 
         StepVerifier.create(
             Flux.just("Event")
@@ -174,7 +174,7 @@ class FluxCircuitBreakerTest {
 
     @Test
     void shouldInvokeOnSuccessOnCancelWhenEventWasEmitted() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
