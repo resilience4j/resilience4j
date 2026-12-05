@@ -32,12 +32,29 @@ public interface CircuitBreakerPermit {
     /** Returns an unused permission to the state that admitted the call. */
     void releasePermission();
 
-    /** Records a successful call. */
+    /**
+     * Records a successful call.
+     *
+     * @param duration     the elapsed time duration of the call
+     * @param durationUnit the duration unit
+     */
     void onSuccess(long duration, TimeUnit durationUnit);
 
-    /** Classifies the exception and returns the permission if the exception is ignored. */
+    /**
+     * Classifies the exception and returns the permission if the exception is ignored.
+     *
+     * @param duration     the elapsed time duration of the call
+     * @param durationUnit the duration unit
+     * @param throwable    the throwable which must be recorded
+     */
     void onError(long duration, TimeUnit durationUnit, Throwable throwable);
 
-    /** Classifies the result using the circuit breaker's configured predicate. */
+    /**
+     * Classifies the result using the circuit breaker's configured predicate.
+     *
+     * @param duration     the elapsed time duration of the call
+     * @param durationUnit the duration unit
+     * @param result       the result of the protected function
+     */
     void onResult(long duration, TimeUnit durationUnit, @Nullable Object result);
 }

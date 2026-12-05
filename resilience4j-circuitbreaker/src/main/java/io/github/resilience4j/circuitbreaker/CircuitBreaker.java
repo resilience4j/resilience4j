@@ -437,6 +437,9 @@ public interface CircuitBreaker extends CircuitBreakerPermit {
      * Acquires a permit to use for all completion callbacks, or returns null if admission fails.
      * The built-in breaker binds releases to the state that granted admission. Custom breakers
      * can override this method to provide the same guarantee.
+     *
+     * @return the permit to report the call's completion to, or {@code null} if the call is not
+     * permitted
      */
     @Nullable
     default CircuitBreakerPermit tryAcquirePermit() {
@@ -445,6 +448,8 @@ public interface CircuitBreaker extends CircuitBreakerPermit {
 
     /**
      * Acquires a permit to use for all completion callbacks.
+     *
+     * @return the permit to report the call's completion to
      * @throws CallNotPermittedException if the call is rejected
      * @see #tryAcquirePermit()
      */
