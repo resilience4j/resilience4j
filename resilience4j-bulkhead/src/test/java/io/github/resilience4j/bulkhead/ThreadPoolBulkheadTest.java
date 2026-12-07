@@ -33,11 +33,11 @@ import java.time.Duration;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
@@ -64,156 +64,66 @@ class ThreadPoolBulkheadTest {
     }
 
     @Test
-    void shouldExecuteRunnableAndFailWithBulkHeadFull() throws Exception {
+    void shouldExecuteRunnableAndFailWithBulkHeadFull() {
         ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of("test", config);
-        given(helloWorldService.returnHelloWorld()).willReturn("Hello world");
-        final AtomicReference<Exception> exception = new AtomicReference<>();
-        var latch = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        bulkhead.executeRunnable(() -> awaitRelease(release));
+        bulkhead.executeRunnable(helloWorldService::returnHelloWorld);
 
-        Thread first = new Thread(() -> {
-            try {
-                bulkhead.executeRunnable(() -> {
-                    latch.countDown();
-                    try {
-                        Thread.sleep(200);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
-                });
-            } catch (Exception e) {
-                exception.set(e);
-            }
-        });
-        first.start();
+        Throwable thrown = catchThrowable(
+            () -> bulkhead.executeRunnable(helloWorldService::returnHelloWorld));
+        release.countDown();
 
-        Thread second = new Thread(() -> {
-            try {
-                latch.await();
-                bulkhead.executeRunnable(helloWorldService::returnHelloWorld);
-            } catch (Exception e) {
-                exception.set(e);
-            }
-        });
-        second.start();
-
-        Thread third = new Thread(() -> {
-            try {
-                latch.await();
-                bulkhead.executeRunnable(helloWorldService::returnHelloWorld);
-            } catch (Exception e) {
-                exception.set(e);
-            }
-        });
-        third.start();
-
-        first.join(100);
-        second.join(100);
-        third.join(100);
-
-        final Exception caughtException = exception.get();
-
-        assertThat(caughtException).isInstanceOf(BulkheadFullException.class);
-        assertThat(((BulkheadFullException) caughtException).getBulkheadName()).isEqualTo(bulkhead.getName());
+        assertThat(thrown).isInstanceOf(BulkheadFullException.class);
+        assertThat(((BulkheadFullException) thrown).getBulkheadName()).isEqualTo(bulkhead.getName());
     }
 
     @Test
-    void shouldExecuteSupplierAndFailWithBulkHeadFull() throws Exception {
+    void shouldExecuteSupplierAndFailWithBulkHeadFull() {
         ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of("test", config);
-        given(helloWorldService.returnHelloWorld()).willReturn("Hello world");
-        final AtomicReference<Exception> exception = new AtomicReference<>();
-
-        Thread first = new Thread(() -> {
-            try {
-                bulkhead.executeSupplier(() -> {
-                    try {
-                        Thread.sleep(200);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
-                    return null;
-                });
-            } catch (Exception e) {
-                exception.set(e);
-            }
+        CountDownLatch release = new CountDownLatch(1);
+        bulkhead.executeSupplier(() -> {
+            awaitRelease(release);
+            return null;
         });
-        first.start();
+        bulkhead.executeSupplier(helloWorldService::returnHelloWorld);
 
-        Thread second = new Thread(() -> {
-            try {
-                bulkhead.executeSupplier(helloWorldService::returnHelloWorld);
-            } catch (Exception e) {
-                exception.set(e);
-            }
-        });
-        second.start();
+        Throwable thrown = catchThrowable(
+            () -> bulkhead.executeSupplier(helloWorldService::returnHelloWorld));
+        release.countDown();
 
-        Thread third = new Thread(() -> {
-            try {
-                bulkhead.executeSupplier(helloWorldService::returnHelloWorld);
-            } catch (Exception e) {
-                exception.set(e);
-            }
-        });
-        third.start();
-
-        first.join(100);
-        second.join(100);
-        third.join(100);
-
-        final Exception caughtException = exception.get();
-
-        assertThat(caughtException).isInstanceOf(BulkheadFullException.class);
-        assertThat(((BulkheadFullException) caughtException).getBulkheadName()).isEqualTo(bulkhead.getName());
+        assertThat(thrown).isInstanceOf(BulkheadFullException.class);
+        assertThat(((BulkheadFullException) thrown).getBulkheadName()).isEqualTo(bulkhead.getName());
     }
 
     @Test
-    void shouldExecuteCallableAndFailWithBulkHeadFull() throws Exception {
+    void shouldExecuteCallableAndFailWithBulkHeadFull() {
         ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of("test", config);
-        given(helloWorldService.returnHelloWorld()).willReturn("Hello world");
-        final AtomicReference<Exception> exception = new AtomicReference<>();
-
-        Thread first = new Thread(() -> {
-            try {
-                bulkhead.executeCallable(() -> {
-                    try {
-                        Thread.sleep(200);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
-                    return null;
-                });
-            } catch (Exception e) {
-                exception.set(e);
-            }
+        CountDownLatch release = new CountDownLatch(1);
+        bulkhead.executeCallable(() -> {
+            awaitRelease(release);
+            return null;
         });
-        first.start();
+        bulkhead.executeCallable(helloWorldService::returnHelloWorld);
 
-        Thread second = new Thread(() -> {
-            try {
-                bulkhead.executeCallable(helloWorldService::returnHelloWorld);
-            } catch (Exception e) {
-                exception.set(e);
-            }
-        });
-        second.start();
+        Throwable thrown = catchThrowable(
+            () -> bulkhead.executeCallable(helloWorldService::returnHelloWorld));
+        release.countDown();
 
-        Thread third = new Thread(() -> {
-            try {
-                bulkhead.executeCallable(helloWorldService::returnHelloWorld);
-            } catch (Exception e) {
-                exception.set(e);
-            }
-        });
-        third.start();
+        assertThat(thrown).isInstanceOf(BulkheadFullException.class);
+        assertThat(((BulkheadFullException) thrown).getBulkheadName()).isEqualTo(bulkhead.getName());
+    }
 
-        first.join(100);
-        second.join(100);
-        third.join(100);
-
-        final Exception caughtException = exception.get();
-
-        assertThat(caughtException).isInstanceOf(BulkheadFullException.class);
-        assertThat(((BulkheadFullException) caughtException).getBulkheadName()).isEqualTo(bulkhead.getName());
+    /**
+     * Blocks the only worker thread. The bulkhead has one thread and a queue of one,
+     * so the next call fills the queue and the call after it is rejected.
+     */
+    private static void awaitRelease(CountDownLatch release) {
+        try {
+            release.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test
