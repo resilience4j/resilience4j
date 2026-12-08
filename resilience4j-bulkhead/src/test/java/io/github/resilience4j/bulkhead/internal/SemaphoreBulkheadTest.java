@@ -813,6 +813,68 @@ class SemaphoreBulkheadTest {
     }
 
     @TestTemplate
+    void shouldKeepGrantingQueuedPermissionsWhenPermittedEventConsumerThrowsError(
+        ThreadType threadType) {
+        Bulkhead bulkhead = createQueueingBulkhead("asyncConsumerError", threadType, 1,
+            Duration.ofSeconds(10));
+        assertThat(bulkhead.tryAcquirePermission()).isTrue();
+        AtomicBoolean failOnce = new AtomicBoolean(true);
+        bulkhead.getEventPublisher().onCallPermitted(event -> {
+            if (failOnce.getAndSet(false)) {
+                throw new AssertionError("consumer failed");
+            }
+        });
+        CompletableFuture<Void> first = bulkhead.acquirePermissionAsync();
+        CompletableFuture<Void> second = bulkhead.acquirePermissionAsync();
+
+        assertThatThrownBy(bulkhead::onComplete)
+            .isInstanceOf(AssertionError.class)
+            .hasMessage("consumer failed");
+
+        assertThat(first).isCompleted();
+        assertThat(second).isNotDone();
+
+        bulkhead.onComplete();
+        assertThat(second).isCompleted();
+        bulkhead.onComplete();
+        assertThat(bulkhead.getMetrics().getAvailableConcurrentCalls()).isEqualTo(1);
+    }
+
+    @TestTemplate
+    void shouldKeepGrantingQueuedPermissionsWhenPermittedEventConsumerThrowsSneakyCheckedException(
+        ThreadType threadType) {
+        Bulkhead bulkhead = createQueueingBulkhead("asyncConsumerChecked", threadType, 1,
+            Duration.ofSeconds(10));
+        assertThat(bulkhead.tryAcquirePermission()).isTrue();
+        Exception checked = new Exception("checked consumer failure");
+        AtomicBoolean failOnce = new AtomicBoolean(true);
+        bulkhead.getEventPublisher().onCallPermitted(event -> {
+            if (failOnce.getAndSet(false)) {
+                sneakyThrow(checked);
+            }
+        });
+        CompletableFuture<Void> first = bulkhead.acquirePermissionAsync();
+        CompletableFuture<Void> second = bulkhead.acquirePermissionAsync();
+
+        assertThatThrownBy(bulkhead::onComplete)
+            .isInstanceOf(RuntimeException.class)
+            .hasCause(checked);
+
+        assertThat(first).isCompleted();
+        assertThat(second).isNotDone();
+
+        bulkhead.onComplete();
+        assertThat(second).isCompleted();
+        bulkhead.onComplete();
+        assertThat(bulkhead.getMetrics().getAvailableConcurrentCalls()).isEqualTo(1);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> void sneakyThrow(Throwable throwable) throws E {
+        throw (E) throwable;
+    }
+
+    @TestTemplate
     void shouldQueueSubMillisecondMaxWaitDurationInsteadOfFailingFast(ThreadType threadType)
         throws InterruptedException {
         Bulkhead bulkhead = createQueueingBulkhead("asyncSubMillisecond", threadType, 1,
