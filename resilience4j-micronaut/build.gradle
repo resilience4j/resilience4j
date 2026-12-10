@@ -1,5 +1,11 @@
 apply plugin: "groovy"
 
+// micronaut-platform brings Groovy 4.0.14, whose bundled ASM cannot read
+// Java 25 class files (major version 69). Groovy 4.0.33 can.
+configurations.configureEach {
+    resolutionStrategy.force(libs.groovy)
+}
+
 dependencies {
     annotationProcessor(platform(libs.micronaut.platform))
     annotationProcessor(libs.micronaut.inject.java)

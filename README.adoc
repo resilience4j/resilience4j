@@ -30,7 +30,8 @@ lambda expression or method reference with a Circuit Breaker, Rate Limiter, Retr
 You can stack more than one decorator on any functional interface, lambda expression or method reference.
 The advantage is that you have the choice to select the decorators you need and nothing else.
 
-Resilience4j 3 requires Java 21.
+Resilience4j 3 requires Java 25.
+The Spring Boot 3 integration requires Spring Boot 3.4.4 (Spring Framework 6.2.5) or later, because older versions cannot read Java 25 class files.
 
 [source,java]
 ----
