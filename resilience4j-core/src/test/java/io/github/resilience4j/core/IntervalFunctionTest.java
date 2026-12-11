@@ -41,11 +41,11 @@ class IntervalFunctionTest {
         assertThatThrownBy(() -> IntervalFunction.of(negativeInterval)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> IntervalFunction.of(zeroInterval)).isInstanceOf(IllegalArgumentException.class);
 
-        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(positiveDuration, 1, negativeDuration)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(positiveDuration, 1, zeroDuration)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(positiveDuration, 2, negativeDuration)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(positiveDuration, 2, zeroDuration)).isInstanceOf(IllegalArgumentException.class);
 
-        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(positiveInterval, 1, negativeInterval)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(positiveInterval, 1, zeroInterval)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(positiveInterval, 2, negativeInterval)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(positiveInterval, 2, zeroInterval)).isInstanceOf(IllegalArgumentException.class);
 
         assertThatThrownBy(() -> IntervalFunction.ofExponentialRandomBackoff(positiveDuration, 1, negativeDuration)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> IntervalFunction.ofExponentialRandomBackoff(positiveDuration, 1, zeroDuration)).isInstanceOf(IllegalArgumentException.class);
@@ -69,8 +69,8 @@ class IntervalFunctionTest {
         positiveIntervals.forEach(IntervalFunction::ofExponentialBackoff);
         positiveDurations.forEach(IntervalFunction::ofExponentialRandomBackoff);
         positiveIntervals.forEach(IntervalFunction::ofExponentialRandomBackoff);
-        positiveDurations.forEach(d -> IntervalFunction.ofExponentialBackoff(d, 1, d));
-        positiveIntervals.forEach(i -> IntervalFunction.ofExponentialBackoff(i, 1, i));
+        positiveDurations.forEach(d -> IntervalFunction.ofExponentialBackoff(d, 2, d.multipliedBy(2)));
+        positiveIntervals.forEach(i -> IntervalFunction.ofExponentialBackoff(i, 2, i * 2));
         positiveDurations.forEach(d -> IntervalFunction.ofExponentialRandomBackoff(d, 1, d));
         positiveIntervals.forEach(i -> IntervalFunction.ofExponentialRandomBackoff(i, 1, i));
 
@@ -216,5 +216,52 @@ class IntervalFunctionTest {
             );
             expectedV = (long) (expectedV * 1.5);
         }
+    }
+
+    @Test
+    void cappedExponentialBackoffShouldRejectNonPositiveInitialInterval() {
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(0, 2, 1000))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(-100, 2, 1000))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(Duration.ZERO, 2, Duration.ofSeconds(1)))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void cappedExponentialBackoffShouldRejectMultiplierNotGreaterThanOne() {
+        for (double multiplier : new double[]{1.0, 0.5, 0, -2, Double.NaN, Double.POSITIVE_INFINITY}) {
+            assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(100, multiplier, 1000))
+                .as("multiplier %s", multiplier)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
+    void cappedExponentialBackoffShouldRejectMaxIntervalNotGreaterThanInitial() {
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(1000, 2, 1000))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(1000, 2, 500))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(Duration.ofSeconds(1), 2, Duration.ofMillis(500)))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void cappedExponentialBackoffShouldRejectNullDurations() {
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(null, 2, Duration.ofSeconds(1)))
+            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> IntervalFunction.ofExponentialBackoff(Duration.ofMillis(100), 2, null))
+            .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void cappedExponentialBackoffShouldStayAtMaxIntervalForLargeAttempts() {
+        final IntervalFunction f = IntervalFunction.ofExponentialBackoff(100, 10, 5_000);
+
+        assertThat(f.apply(1)).isEqualTo(100);
+        assertThat(f.apply(2)).isEqualTo(1_000);
+        assertThat(f.apply(3)).isEqualTo(5_000);
+        assertThat(f.apply(50)).isEqualTo(5_000);
     }
 }

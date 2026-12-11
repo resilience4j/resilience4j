@@ -93,17 +93,32 @@ public interface IntervalFunction extends Function<Integer, Long> {
         return ofRandomized(DEFAULT_INITIAL_INTERVAL, DEFAULT_RANDOMIZATION_FACTOR);
     }
 
+    /**
+     * Creates an IntervalFunction which grows the interval exponentially and caps it at a maximum.
+     *
+     * @param initialIntervalMillis the first interval in milliseconds, must be at least 1
+     * @param multiplier            the growth factor, must be a finite number greater than 1
+     * @param maxIntervalMillis     the upper bound in milliseconds, must be greater than
+     *                              initialIntervalMillis
+     * @return an IntervalFunction which returns a capped, exponentially growing interval
+     * @throws IllegalArgumentException if any argument is out of range
+     */
     static IntervalFunction ofExponentialBackoff(long initialIntervalMillis, double multiplier, long maxIntervalMillis) {
+        checkInterval(initialIntervalMillis);
+        checkMultiplier(multiplier);
         checkInterval(maxIntervalMillis);
+        checkMaxInterval(initialIntervalMillis, maxIntervalMillis);
+
+        final IntervalFunction exponentialBackoff = ofExponentialBackoff(initialIntervalMillis, multiplier);
         return attempt -> {
             checkAttempt(attempt);
-            final long interval = ofExponentialBackoff(initialIntervalMillis, multiplier)
-                .apply(attempt);
-            return Math.min(interval, maxIntervalMillis);
+            return Math.min(exponentialBackoff.apply(attempt), maxIntervalMillis);
         };
     }
 
     static IntervalFunction ofExponentialBackoff(Duration initialInterval, double multiplier, Duration maxInterval) {
+        requireNonNull(initialInterval, "initialInterval must not be null");
+        requireNonNull(maxInterval, "maxInterval must not be null");
         return ofExponentialBackoff(initialInterval.toMillis(), multiplier, maxInterval.toMillis());
     }
 
@@ -249,6 +264,22 @@ final class IntervalFunctionCompanion {
         if (intervalMillis < 1) {
             throw new IllegalArgumentException(
                 "Illegal argument interval: " + intervalMillis + " millis is less than 1");
+        }
+    }
+
+    static void checkMultiplier(double multiplier) {
+        // !(multiplier > 1.0) also rejects NaN, which a plain "multiplier <= 1.0" check would let through
+        if (!(multiplier > 1.0) || Double.isInfinite(multiplier)) {
+            throw new IllegalArgumentException(
+                "Illegal argument multiplier: " + multiplier + " must be a finite number greater than 1");
+        }
+    }
+
+    static void checkMaxInterval(long initialIntervalMillis, long maxIntervalMillis) {
+        if (maxIntervalMillis <= initialIntervalMillis) {
+            throw new IllegalArgumentException(
+                "Illegal argument maxInterval: " + maxIntervalMillis
+                    + " millis must be greater than initialInterval: " + initialIntervalMillis + " millis");
         }
     }
 

@@ -30,18 +30,24 @@ import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 import io.github.resilience4j.retry.event.*;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.BiConsumer;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+
+import static java.util.Objects.requireNonNull;
 
 public class RetryImpl<T> implements Retry {
 
@@ -69,11 +75,27 @@ public class RetryImpl<T> implements Retry {
     private final LongAdder failedWithoutRetryCounter;
     private final LongAdder totalAttemptsCounter;
 
+    private final LongSupplier nanoClock;
+    private final LongAdder timedCallsCounter = new LongAdder();
+    private final LongAdder totalCallDurationNanos = new LongAdder();
+    private final LongAdder retriedCallsCounter = new LongAdder();
+    private final LongAdder totalRetryDurationNanos = new LongAdder();
+    private final LongAdder waitsCounter = new LongAdder();
+    private final LongAdder totalWaitDurationNanos = new LongAdder();
+    private final DurationSlidingWindow callDurations =
+        new DurationSlidingWindow(DurationSlidingWindow.DEFAULT_SIZE);
+
     public RetryImpl(String name, RetryConfig config) {
         this(name, config, Collections.emptyMap());
     }
 
     public RetryImpl(String name, RetryConfig config, Map<String, String> tags) {
+        this(name, config, tags, System::nanoTime);
+    }
+
+    /*package*/ RetryImpl(String name, RetryConfig config, Map<String, String> tags,
+                          LongSupplier nanoClock) {
+        this.nanoClock = requireNonNull(nanoClock, "nanoClock must not be null");
         this.name = name;
         this.config = config;
         this.tags = tags;
@@ -144,17 +166,65 @@ public class RetryImpl<T> implements Retry {
         return this.metrics;
     }
 
+    /**
+     * Measures a single call across all of its attempts. Each Context owns one, so it is used
+     * by one call at a time; the atomics only make the end-of-call recording safe when an async
+     * call completes on another thread.
+     */
+    private final class CallTimer {
+
+        private final long startNanos = nanoClock.getAsLong();
+        private final AtomicBoolean finished = new AtomicBoolean(false);
+        private volatile long firstAttemptEndNanos = -1L;
+        private volatile boolean retried;
+
+        /** Called whenever an attempt fails or returns a result that has to be retried. */
+        void onAttemptFailed() {
+            if (firstAttemptEndNanos < 0) {
+                firstAttemptEndNanos = nanoClock.getAsLong();
+            }
+        }
+
+        /** Called when a wait before the next attempt is made. */
+        void onWait(long intervalMillis) {
+            if (intervalMillis < 0) {
+                return;
+            }
+            retried = true;
+            waitsCounter.increment();
+            totalWaitDurationNanos.add(TimeUnit.MILLISECONDS.toNanos(intervalMillis));
+        }
+
+        /** Called once when the call returns or throws. Later calls are ignored. */
+        void onFinished() {
+            if (!finished.compareAndSet(false, true)) {
+                return;
+            }
+            long endNanos = nanoClock.getAsLong();
+            long callNanos = endNanos - startNanos;
+            timedCallsCounter.increment();
+            totalCallDurationNanos.add(callNanos);
+            callDurations.record(callNanos);
+            if (retried && firstAttemptEndNanos >= 0) {
+                retriedCallsCounter.increment();
+                totalRetryDurationNanos.add(endNanos - firstAttemptEndNanos);
+            }
+        }
+    }
+
     public final class ContextImpl implements Retry.Context<T> {
 
         private final AtomicInteger numOfAttempts = new AtomicInteger(0);
         private final AtomicReference<Exception> lastException = new AtomicReference<>();
         private final AtomicReference<RuntimeException> lastRuntimeException = new AtomicReference<>();
+        private final CallTimer callTimer = new CallTimer();
 
         private ContextImpl() {
         }
 
         @Override
         public void onComplete() {
+            callTimer.onFinished();
             totalAttemptsCounter.increment();
             int currentNumOfAttempts = numOfAttempts.get();
             if (currentNumOfAttempts > 0 && currentNumOfAttempts < maxAttempts) {
@@ -186,6 +256,7 @@ public class RetryImpl<T> implements Retry {
         @Override
         public boolean onResult(T result) {
             if (null != resultPredicate && resultPredicate.test(result)) {
+                callTimer.onAttemptFailed();
                 totalAttemptsCounter.increment();
                 int currentNumOfAttempts = numOfAttempts.incrementAndGet();
                 if (currentNumOfAttempts >= maxAttempts) {
@@ -211,6 +282,7 @@ public class RetryImpl<T> implements Retry {
             } else {
                 failedWithoutRetryCounter.increment();
                 publishRetryEvent(() -> new RetryOnIgnoredErrorEvent(getName(), exception));
+                callTimer.onFinished();
                 throw exception;
             }
         }
@@ -224,17 +296,20 @@ public class RetryImpl<T> implements Retry {
             } else {
                 failedWithoutRetryCounter.increment();
                 publishRetryEvent(() -> new RetryOnIgnoredErrorEvent(getName(), runtimeException));
+                callTimer.onFinished();
                 throw runtimeException;
             }
         }
 
         private void throwOrSleepAfterException() throws Exception {
+            callTimer.onAttemptFailed();
             int currentNumOfAttempts = numOfAttempts.incrementAndGet();
             Exception throwable = lastException.get();
             if (currentNumOfAttempts >= maxAttempts) {
                 failedAfterRetryCounter.increment();
                 publishRetryEvent(
                     () -> new RetryOnErrorEvent(getName(), currentNumOfAttempts, throwable));
+                callTimer.onFinished();
                 throw throwable;
             } else {
                 waitIntervalAfterException(currentNumOfAttempts, Either.left(throwable));
@@ -242,12 +317,14 @@ public class RetryImpl<T> implements Retry {
         }
 
         private void throwOrSleepAfterRuntimeException() {
+            callTimer.onAttemptFailed();
             int currentNumOfAttempts = numOfAttempts.incrementAndGet();
             RuntimeException throwable = lastRuntimeException.get();
             if (currentNumOfAttempts >= maxAttempts) {
                 failedAfterRetryCounter.increment();
                 publishRetryEvent(
                     () -> new RetryOnErrorEvent(getName(), currentNumOfAttempts, throwable));
+                callTimer.onFinished();
                 throw throwable;
             } else {
                 waitIntervalAfterRuntimeException(currentNumOfAttempts, Either.left(throwable));
@@ -266,10 +343,13 @@ public class RetryImpl<T> implements Retry {
 
             try {
                 sleepFunction.accept(interval);
+                callTimer.onWait(interval);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
+                callTimer.onFinished();
                 throw lastException.get();
             } catch (Throwable ex) {
+                callTimer.onFinished();
                 throw lastException.get();
             }
         }
@@ -286,8 +366,10 @@ public class RetryImpl<T> implements Retry {
 
             try {
                 sleepFunction.accept(interval);
+                callTimer.onWait(interval);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
+                callTimer.onFinished();
                 RuntimeException last = lastRuntimeException.get();
                 if (last != null) {
                     throw last;
@@ -298,6 +380,7 @@ public class RetryImpl<T> implements Retry {
                 throw cancellationException;
             }
             catch (Throwable ex) {
+                callTimer.onFinished();
                 RuntimeException last = lastRuntimeException.get();
                 if (last != null) {
                     throw last;
@@ -312,9 +395,11 @@ public class RetryImpl<T> implements Retry {
 
         private final AtomicInteger numOfAttempts = new AtomicInteger(0);
         private final AtomicReference<Throwable> lastException = new AtomicReference<>();
+        private final CallTimer callTimer = new CallTimer();
 
         @Override
         public void onComplete() {
+            callTimer.onFinished();
             totalAttemptsCounter.increment();
             int currentNumOfAttempts = numOfAttempts.get();
             if (currentNumOfAttempts > 0 && currentNumOfAttempts < maxAttempts) {
@@ -360,17 +445,20 @@ public class RetryImpl<T> implements Retry {
             if (!exceptionPredicate.test(throwable)) {
                 failedWithoutRetryCounter.increment();
                 publishRetryEvent(() -> new RetryOnIgnoredErrorEvent(getName(), throwable));
+                callTimer.onFinished();
                 return -1;
             }
             return handleOnError(throwable);
         }
 
         private long handleOnError(Throwable throwable) {
+            callTimer.onAttemptFailed();
             lastException.set(throwable);
             int attempt = numOfAttempts.incrementAndGet();
             if (attempt >= maxAttempts) {
                 failedAfterRetryCounter.increment();
                 publishRetryEvent(() -> new RetryOnErrorEvent(name, attempt, throwable));
+                callTimer.onFinished();
                 return -1;
             }
 
@@ -378,8 +466,10 @@ public class RetryImpl<T> implements Retry {
 
             if (interval < 0) {
                 publishRetryEvent(() -> new RetryOnErrorEvent(getName(), attempt, throwable));
+                callTimer.onFinished();
             } else {
                 publishRetryEvent(() -> new RetryOnRetryEvent(getName(), attempt, throwable, interval));
+                callTimer.onWait(interval);
             }
 
             return interval;
@@ -388,6 +478,7 @@ public class RetryImpl<T> implements Retry {
         @Override
         public long onResult(T result) {
             if (null != resultPredicate && resultPredicate.test(result)) {
+                callTimer.onAttemptFailed();
                 totalAttemptsCounter.increment();
                 int currentNumOfAttempts = numOfAttempts.incrementAndGet();
                 if (currentNumOfAttempts >= maxAttempts) {
@@ -399,6 +490,7 @@ public class RetryImpl<T> implements Retry {
                 }
                 Long interval = intervalBiFunction.apply(currentNumOfAttempts, Either.right(result));
                 publishRetryEvent(() -> new RetryOnRetryEvent(getName(), currentNumOfAttempts, null, interval));
+                callTimer.onWait(interval);
                 return interval;
             }
 
@@ -434,6 +526,41 @@ public class RetryImpl<T> implements Retry {
         @Override
         public long getNumberOfTotalCalls() {
             return totalAttemptsCounter.longValue();
+        }
+
+        @Override
+        public long getNumberOfTimedCalls() {
+            return timedCallsCounter.longValue();
+        }
+
+        @Override
+        public Duration getTotalCallDuration() {
+            return Duration.ofNanos(totalCallDurationNanos.longValue());
+        }
+
+        @Override
+        public Duration getCallDurationPercentile(double percentile) {
+            return Duration.ofNanos(callDurations.percentile(percentile));
+        }
+
+        @Override
+        public long getNumberOfRetriedCalls() {
+            return retriedCallsCounter.longValue();
+        }
+
+        @Override
+        public Duration getTotalRetryDuration() {
+            return Duration.ofNanos(totalRetryDurationNanos.longValue());
+        }
+
+        @Override
+        public long getNumberOfWaits() {
+            return waitsCounter.longValue();
+        }
+
+        @Override
+        public Duration getTotalWaitDuration() {
+            return Duration.ofNanos(totalWaitDurationNanos.longValue());
         }
     }
 

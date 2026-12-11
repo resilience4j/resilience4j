@@ -57,9 +57,10 @@ class RetryConfigurationPropertiesTest {
         CommonRetryConfigurationProperties.InstanceProperties instanceProperties2 = new CommonRetryConfigurationProperties.InstanceProperties();
         instanceProperties2.setMaxAttempts(2);
         instanceProperties2.setEnableExponentialBackoff(true);
-        instanceProperties2.setExponentialBackoffMultiplier(1.0);
+        // the max wait must be greater than the initial wait and the multiplier greater than 1
+        instanceProperties2.setExponentialBackoffMultiplier(2.0);
         instanceProperties2.setWaitDuration(Duration.ofMillis(100L));
-        instanceProperties2.setExponentialMaxWaitDuration(Duration.ofMillis(99L));
+        instanceProperties2.setExponentialMaxWaitDuration(Duration.ofMillis(150L));
 
         CommonRetryConfigurationProperties retryConfigurationProperties = new CommonRetryConfigurationProperties();
         retryConfigurationProperties.getInstances().put("backend1", instanceProperties1);
@@ -84,8 +85,9 @@ class RetryConfigurationPropertiesTest {
         assertThat(retry1.getConsumeResultBeforeRetryAttempt().getClass()).isEqualTo(ConsumeResultBeforeRetryAttempt.class);
         assertThat(retry2).isNotNull();
         assertThat(retry2.getMaxAttempts()).isEqualTo(2);
-        assertThat(retry2.getIntervalBiFunction().apply(1, null)).isEqualTo(99L);
-        assertThat(retry2.getIntervalBiFunction().apply(2, null)).isEqualTo(99L);
+        assertThat(retry2.getIntervalBiFunction().apply(1, null)).isEqualTo(100L);
+        // 100 * 2 = 200, capped at the max wait
+        assertThat(retry2.getIntervalBiFunction().apply(2, null)).isEqualTo(150L);
         assertThat(retry2.isFailAfterMaxAttempts()).isFalse();
         assertThat(retry2.getConsumeResultBeforeRetryAttempt()).isNull();
     }

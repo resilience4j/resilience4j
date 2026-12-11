@@ -124,8 +124,9 @@ class CircuitBreakerConfigurationPropertiesTest {
 
         CommonCircuitBreakerConfigurationProperties.InstanceProperties instanceProperties2 = new CommonCircuitBreakerConfigurationProperties.InstanceProperties();
         instanceProperties2.setEnableExponentialBackoff(true);
-        instanceProperties2.setExponentialBackoffMultiplier(1.0);
-        instanceProperties2.setExponentialMaxWaitDurationInOpenState(Duration.ofMillis(99L));
+        // the max wait must be greater than the initial wait and the multiplier greater than 1
+        instanceProperties2.setExponentialBackoffMultiplier(2.0);
+        instanceProperties2.setExponentialMaxWaitDurationInOpenState(Duration.ofMillis(150L));
         instanceProperties2.setWaitDurationInOpenState(Duration.ofMillis(100L));
 
         CommonCircuitBreakerConfigurationProperties circuitBreakerConfigurationProperties = new CommonCircuitBreakerConfigurationProperties();
@@ -151,7 +152,9 @@ class CircuitBreakerConfigurationPropertiesTest {
         assertThat(circuitBreakerConfig1.getWaitIntervalFunctionInOpenState()).isNotNull();
         assertThat(circuitBreakerConfig2).isNotNull();
         assertThat(circuitBreakerConfig2.getWaitIntervalFunctionInOpenState()).isNotNull();
-        assertThat(circuitBreakerConfig2.getWaitIntervalFunctionInOpenState().apply(1)).isEqualTo(99L);
+        assertThat(circuitBreakerConfig2.getWaitIntervalFunctionInOpenState().apply(1)).isEqualTo(100L);
+        // 100 * 2 = 200, capped at the max wait
+        assertThat(circuitBreakerConfig2.getWaitIntervalFunctionInOpenState().apply(2)).isEqualTo(150L);
     }
 
     @Test

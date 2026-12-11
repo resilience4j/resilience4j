@@ -26,6 +26,7 @@ import io.github.resilience4j.core.functions.CheckedSupplier;
 import io.github.resilience4j.retry.event.*;
 import io.github.resilience4j.retry.internal.RetryImpl;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.*;
@@ -601,6 +602,109 @@ public interface Retry {
          * @return the number of total calls after all retry attempts
          */
         long getNumberOfTotalCalls();
+
+        /**
+         * Returns the number of finished calls whose duration has been measured. A call is
+         * measured once, from the start of its first attempt until it returns or throws, across
+         * all of its attempts and waits.
+         *
+         * @return the number of measured calls
+         */
+        default long getNumberOfTimedCalls() {
+            return 0L;
+        }
+
+        /**
+         * Returns the summed duration of all measured calls, including every attempt and every
+         * wait between attempts.
+         *
+         * @return the total call duration
+         */
+        default Duration getTotalCallDuration() {
+            return Duration.ZERO;
+        }
+
+        /**
+         * Returns the average duration of a measured call.
+         *
+         * @return the average call duration, or {@link Duration#ZERO} if no call was measured
+         */
+        default Duration getAverageCallDuration() {
+            return average(getTotalCallDuration(), getNumberOfTimedCalls());
+        }
+
+        /**
+         * Returns the call duration at the given percentile, computed over a sliding window of
+         * the most recent calls.
+         *
+         * @param percentile a value in the range (0, 1], e.g. 0.5 for p50 or 0.95 for p95
+         * @return the call duration at that percentile, or {@link Duration#ZERO} if no call was
+         * measured
+         * @throws IllegalArgumentException if the percentile is out of range
+         */
+        default Duration getCallDurationPercentile(double percentile) {
+            return Duration.ZERO;
+        }
+
+        /**
+         * Returns the number of measured calls that made at least one retry.
+         *
+         * @return the number of calls that were retried
+         */
+        default long getNumberOfRetriedCalls() {
+            return 0L;
+        }
+
+        /**
+         * Returns the summed time spent on retries: for each retried call, the time from the end
+         * of its first attempt until the call finished. This includes the retry attempts and the
+         * waits between them.
+         *
+         * @return the total time spent on retries
+         */
+        default Duration getTotalRetryDuration() {
+            return Duration.ZERO;
+        }
+
+        /**
+         * Returns the average time spent on retries per retried call.
+         *
+         * @return the average retry duration, or {@link Duration#ZERO} if no call was retried
+         */
+        default Duration getAverageRetryDuration() {
+            return average(getTotalRetryDuration(), getNumberOfRetriedCalls());
+        }
+
+        /**
+         * Returns the number of waits between attempts.
+         *
+         * @return the number of waits
+         */
+        default long getNumberOfWaits() {
+            return 0L;
+        }
+
+        /**
+         * Returns the summed wait time between attempts, as configured by the interval function.
+         *
+         * @return the total wait duration
+         */
+        default Duration getTotalWaitDuration() {
+            return Duration.ZERO;
+        }
+
+        /**
+         * Returns the average length of a single wait between attempts.
+         *
+         * @return the average wait duration, or {@link Duration#ZERO} if there was no wait
+         */
+        default Duration getAverageWaitDuration() {
+            return average(getTotalWaitDuration(), getNumberOfWaits());
+        }
+
+        private static Duration average(Duration total, long count) {
+            return count == 0 ? Duration.ZERO : total.dividedBy(count);
+        }
     }
 
     interface AsyncContext<T> {

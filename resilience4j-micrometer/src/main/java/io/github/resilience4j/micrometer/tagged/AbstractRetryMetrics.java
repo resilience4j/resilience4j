@@ -18,6 +18,8 @@ package io.github.resilience4j.micrometer.tagged;
 
 import io.github.resilience4j.retry.Retry;
 import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.FunctionTimer;
+import io.micrometer.core.instrument.TimeGauge;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tag;
@@ -25,10 +27,14 @@ import io.micrometer.core.instrument.Tag;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import static java.util.Objects.requireNonNull;
 
 abstract class AbstractRetryMetrics extends AbstractMetrics {
+
+    /** Percentiles of the call duration exported as gauges: p50 and p95. */
+    static final double[] CALL_DURATION_PERCENTILES = {0.5, 0.95};
 
     protected final RetryMetricNames names;
 
@@ -72,6 +78,40 @@ abstract class AbstractRetryMetrics extends AbstractMetrics {
             .description("The number of failed calls after a retry attempt")
             .tag(TagNames.NAME, retry.getName())
             .tag(TagNames.KIND, "failed_with_retry")
+            .tags(customTags)
+            .register(meterRegistry).getId());
+        idSet.add(FunctionTimer.builder(names.getCallDurationMetricName(), retry,
+                rt -> rt.getMetrics().getNumberOfTimedCalls(),
+                rt -> rt.getMetrics().getTotalCallDuration().toNanos(),
+                TimeUnit.NANOSECONDS)
+            .description("The duration of whole calls, including all attempts and waits")
+            .tag(TagNames.NAME, retry.getName())
+            .tags(customTags)
+            .register(meterRegistry).getId());
+        for (double percentile : CALL_DURATION_PERCENTILES) {
+            idSet.add(TimeGauge.builder(names.getCallDurationPercentileMetricName(), retry,
+                    TimeUnit.NANOSECONDS,
+                    rt -> rt.getMetrics().getCallDurationPercentile(percentile).toNanos())
+                .description("The call duration percentile over the most recent calls")
+                .tag(TagNames.NAME, retry.getName())
+                .tag("quantile", Double.toString(percentile))
+                .tags(customTags)
+                .register(meterRegistry).getId());
+        }
+        idSet.add(FunctionTimer.builder(names.getRetriesDurationMetricName(), retry,
+                rt -> rt.getMetrics().getNumberOfRetriedCalls(),
+                rt -> rt.getMetrics().getTotalRetryDuration().toNanos(),
+                TimeUnit.NANOSECONDS)
+            .description("The time retried calls spent after their first attempt failed")
+            .tag(TagNames.NAME, retry.getName())
+            .tags(customTags)
+            .register(meterRegistry).getId());
+        idSet.add(FunctionTimer.builder(names.getWaitDurationMetricName(), retry,
+                rt -> rt.getMetrics().getNumberOfWaits(),
+                rt -> rt.getMetrics().getTotalWaitDuration().toNanos(),
+                TimeUnit.NANOSECONDS)
+            .description("The time spent waiting between attempts")
+            .tag(TagNames.NAME, retry.getName())
             .tags(customTags)
             .register(meterRegistry).getId());
         meterIdMap.put(retry.getName(), idSet);

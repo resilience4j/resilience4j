@@ -18,8 +18,10 @@ package io.github.resilience4j.metrics.publisher;
 
 import com.codahale.metrics.Gauge;
 import com.codahale.metrics.MetricRegistry;
+import io.github.resilience4j.metrics.RetryMetrics;
 import io.github.resilience4j.retry.Retry;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -63,9 +65,14 @@ public class RetryMetricsPublisher extends AbstractMetricsPublisher<Retry> {
         metricRegistry.register(failedWithRetry,
             (Gauge<Long>) () -> retry.getMetrics().getNumberOfFailedCallsWithRetryAttempt());
 
-        List<String> metricNames = Arrays
+        List<String> metricNames = new ArrayList<>(Arrays
             .asList(successfulWithoutRetry, successfulWithRetry, failedWithoutRetry,
-                failedWithRetry);
+                failedWithRetry));
+        RetryMetrics.durationGauges(retry).forEach((metricName, gauge) -> {
+            String fullName = name(prefix, name, metricName);
+            metricRegistry.register(fullName, gauge);
+            metricNames.add(fullName);
+        });
         metricsNameMap.put(name, new HashSet<>(metricNames));
     }
 

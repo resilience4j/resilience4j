@@ -7,6 +7,8 @@ import com.codahale.metrics.MetricSet;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryRegistry;
 
+import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -42,6 +44,8 @@ public class RetryMetrics implements MetricSet {
                 (Gauge<Long>) () -> retry.getMetrics().getNumberOfFailedCallsWithoutRetryAttempt());
             metricRegistry.register(name(prefix, name, FAILED_CALLS_WITH_RETRY),
                 (Gauge<Long>) () -> retry.getMetrics().getNumberOfFailedCallsWithRetryAttempt());
+            durationGauges(retry).forEach(
+                (metricName, gauge) -> metricRegistry.register(name(prefix, name, metricName), gauge));
         });
     }
 
@@ -73,6 +77,38 @@ public class RetryMetrics implements MetricSet {
 
     public static RetryMetrics ofRetry(Retry retry) {
         return new RetryMetrics(List.of(retry));
+    }
+
+    /**
+     * Creates the duration gauges of a Retry, keyed by metric name. All values are in
+     * milliseconds, with fractions, so that calls shorter than a millisecond are not shown as 0.
+     *
+     * @param retry the Retry to read the durations from
+     * @return the gauges, in a stable order
+     */
+    public static Map<String, Gauge<Double>> durationGauges(Retry retry) {
+        Map<String, Gauge<Double>> gauges = new LinkedHashMap<>();
+        gauges.put(CALL_DURATION_TOTAL_MS,
+            () -> toMillis(retry.getMetrics().getTotalCallDuration()));
+        gauges.put(CALL_DURATION_AVERAGE_MS,
+            () -> toMillis(retry.getMetrics().getAverageCallDuration()));
+        gauges.put(CALL_DURATION_P50_MS,
+            () -> toMillis(retry.getMetrics().getCallDurationPercentile(0.5)));
+        gauges.put(CALL_DURATION_P95_MS,
+            () -> toMillis(retry.getMetrics().getCallDurationPercentile(0.95)));
+        gauges.put(RETRIES_DURATION_TOTAL_MS,
+            () -> toMillis(retry.getMetrics().getTotalRetryDuration()));
+        gauges.put(RETRIES_DURATION_AVERAGE_MS,
+            () -> toMillis(retry.getMetrics().getAverageRetryDuration()));
+        gauges.put(WAIT_DURATION_TOTAL_MS,
+            () -> toMillis(retry.getMetrics().getTotalWaitDuration()));
+        gauges.put(WAIT_DURATION_AVERAGE_MS,
+            () -> toMillis(retry.getMetrics().getAverageWaitDuration()));
+        return gauges;
+    }
+
+    private static double toMillis(Duration duration) {
+        return duration.toNanos() / 1_000_000.0;
     }
 
     @Override

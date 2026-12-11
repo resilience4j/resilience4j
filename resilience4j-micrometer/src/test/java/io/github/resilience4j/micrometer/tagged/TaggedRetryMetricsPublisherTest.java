@@ -57,11 +57,11 @@ class TaggedRetryMetricsPublisherTest {
         Retry newRetry = retryRegistry.retry("backendB");
 
         assertThat(taggedRetryMetricsPublisher.meterIdMap).containsKeys("backendA", "backendB");
-        assertThat(taggedRetryMetricsPublisher.meterIdMap.get("backendA")).hasSize(4);
-        assertThat(taggedRetryMetricsPublisher.meterIdMap.get("backendB")).hasSize(4);
+        assertThat(taggedRetryMetricsPublisher.meterIdMap.get("backendA")).hasSize(9);
+        assertThat(taggedRetryMetricsPublisher.meterIdMap.get("backendB")).hasSize(9);
 
         List<Meter> meters = meterRegistry.getMeters();
-        assertThat(meters).hasSize(8);
+        assertThat(meters).hasSize(18);
 
         Collection<FunctionCounter> counters = meterRegistry.get(DEFAULT_RETRY_CALLS)
             .functionCounters();
@@ -76,7 +76,7 @@ class TaggedRetryMetricsPublisherTest {
     @Test
     void shouldRemovedMetricsForRemovedRetry() {
         List<Meter> meters = meterRegistry.getMeters();
-        assertThat(meters).hasSize(4);
+        assertThat(meters).hasSize(9);
 
         assertThat(taggedRetryMetricsPublisher.meterIdMap).containsKeys("backendA");
         retryRegistry.remove("backendA");
@@ -164,6 +164,10 @@ class TaggedRetryMetricsPublisherTest {
         TaggedRetryMetricsPublisher taggedRetryMetricsPublisher = new TaggedRetryMetricsPublisher(
             RetryMetricNames.custom()
                 .callsMetricName("custom_calls")
+                .callDurationMetricName("custom_call_duration")
+                .callDurationPercentileMetricName("custom_call_duration_percentile")
+                .retriesDurationMetricName("custom_retries_duration")
+                .waitDurationMetricName("custom_wait_duration")
                 .build(), meterRegistry);
         RetryRegistry retryRegistry = RetryRegistry
             .of(RetryConfig.ofDefaults(), taggedRetryMetricsPublisher);
@@ -175,7 +179,8 @@ class TaggedRetryMetricsPublisherTest {
             .map(Meter.Id::getName)
             .collect(Collectors.toSet());
 
-        assertThat(metricNames).hasSameElementsAs(Collections.singletonList("custom_calls"));
+        assertThat(metricNames).hasSameElementsAs(List.of("custom_calls", "custom_call_duration",
+            "custom_call_duration_percentile", "custom_retries_duration", "custom_wait_duration"));
     }
 
     @Test
@@ -187,7 +192,7 @@ class TaggedRetryMetricsPublisherTest {
         oldOne.executeRunnable(() -> { });
 
         assertThat(taggedRetryMetricsPublisher.meterIdMap).containsKeys("backendC");
-        assertThat(taggedRetryMetricsPublisher.meterIdMap.get("backendC")).hasSize(4);
+        assertThat(taggedRetryMetricsPublisher.meterIdMap.get("backendC")).hasSize(9);
         Collection<FunctionCounter> counters = meterRegistry.get(DEFAULT_RETRY_CALLS)
             .functionCounters();
         Optional<FunctionCounter> successfulWithoutRetry =
@@ -205,7 +210,7 @@ class TaggedRetryMetricsPublisherTest {
         newOne.executeRunnable(() -> { });
 
         assertThat(taggedRetryMetricsPublisher.meterIdMap).containsKeys("backendC");
-        assertThat(taggedRetryMetricsPublisher.meterIdMap.get("backendC")).hasSize(4);
+        assertThat(taggedRetryMetricsPublisher.meterIdMap.get("backendC")).hasSize(9);
         counters = meterRegistry.get(DEFAULT_RETRY_CALLS)
             .functionCounters();
         successfulWithoutRetry =
