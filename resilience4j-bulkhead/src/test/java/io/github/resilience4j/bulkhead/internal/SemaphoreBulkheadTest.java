@@ -813,6 +813,33 @@ class SemaphoreBulkheadTest {
     }
 
     @TestTemplate
+    void shouldKeepGrantingWhenPermittedEventConsumerRethrowsSameException(
+        ThreadType threadType) {
+        Bulkhead bulkhead = createQueueingBulkhead("asyncConsumerSameFailure", threadType, 1,
+            Duration.ofSeconds(10));
+        assertThat(bulkhead.tryAcquirePermission()).isTrue();
+        IllegalStateException failure = new IllegalStateException("consumer failed");
+        bulkhead.getEventPublisher().onCallPermitted(event -> {
+            throw failure;
+        });
+        CompletableFuture<Void> first = bulkhead.acquirePermissionAsync();
+        CompletableFuture<Void> second = bulkhead.acquirePermissionAsync();
+        CompletableFuture<Void> third = bulkhead.acquirePermissionAsync();
+        first.thenRun(bulkhead::onComplete);
+        second.thenRun(bulkhead::onComplete);
+        third.thenRun(bulkhead::onComplete);
+
+        assertThatThrownBy(bulkhead::onComplete).isSameAs(failure);
+
+        assertThat(first).isCompleted();
+        assertThat(second).isCompleted();
+        assertThat(third)
+            .as("later grants must not stall on a repeated consumer failure in %s", threadType)
+            .isCompleted();
+        assertThat(bulkhead.getMetrics().getAvailableConcurrentCalls()).isEqualTo(1);
+    }
+
+    @TestTemplate
     void shouldQueueSubMillisecondMaxWaitDurationInsteadOfFailingFast(ThreadType threadType)
         throws InterruptedException {
         Bulkhead bulkhead = createQueueingBulkhead("asyncSubMillisecond", threadType, 1,
