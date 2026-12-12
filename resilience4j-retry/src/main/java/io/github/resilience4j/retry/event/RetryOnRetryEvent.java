@@ -12,17 +12,29 @@ public class RetryOnRetryEvent extends AbstractRetryEvent {
     private final Duration waitInterval;
     @Nullable
     private final Object lastResult;
+    private final boolean retryOnResult;
 
     public RetryOnRetryEvent(String name, int numberOfAttempts, @Nullable Throwable lastThrowable,
         long waitInterval) {
-        this(name, numberOfAttempts, lastThrowable, waitInterval, null);
+        this(name, numberOfAttempts, lastThrowable, waitInterval, null, false);
     }
 
+    /**
+     * Creates an event that knows the outcome of the last attempt. A {@code null}
+     * {@code lastThrowable} means the retry was triggered by the result, which may itself be
+     * {@code null}.
+     */
     public RetryOnRetryEvent(String name, int numberOfAttempts, @Nullable Throwable lastThrowable,
         long waitInterval, @Nullable Object lastResult) {
+        this(name, numberOfAttempts, lastThrowable, waitInterval, lastResult, lastThrowable == null);
+    }
+
+    private RetryOnRetryEvent(String name, int numberOfAttempts, @Nullable Throwable lastThrowable,
+        long waitInterval, @Nullable Object lastResult, boolean retryOnResult) {
         super(name, numberOfAttempts, lastThrowable);
         this.waitInterval = Duration.ofMillis(waitInterval);
         this.lastResult = lastResult;
+        this.retryOnResult = retryOnResult;
     }
 
     @Override
@@ -47,7 +59,7 @@ public class RetryOnRetryEvent extends AbstractRetryEvent {
 
     @Override
     public String toString() {
-        if (lastResult != null) {
+        if (retryOnResult) {
             return String.format(
                 "%s: Retry '%s', waiting %s until attempt '%d'. Last attempt returned result '%s'.",
                 getCreationTime(),

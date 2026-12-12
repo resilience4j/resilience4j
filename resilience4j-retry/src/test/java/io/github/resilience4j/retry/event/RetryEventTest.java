@@ -132,4 +132,19 @@ class RetryEventTest {
             "Retry 'test', waiting PT0.5S until attempt '2'. Last attempt returned result 'tryAgain'.");
     }
 
+    @Test
+    void testRetryOnRetryEventToStringReportsNullResult() {
+        RetryOnRetryEvent retryOnRetryEvent = new RetryOnRetryEvent("test", 2, null, 500L, null);
+        assertThat(retryOnRetryEvent.toString()).contains(
+            "Retry 'test', waiting PT0.5S until attempt '2'. Last attempt returned result 'null'.");
+    }
+
+    @Test
+    void testRetryOnRetryEventToStringReportsExceptionWhenResultIsKnown() {
+        RetryOnRetryEvent retryOnRetryEvent = new RetryOnRetryEvent("test", 2,
+            new IOException("Bla"), 500L, null);
+        assertThat(retryOnRetryEvent.toString()).contains(
+            "Last attempt failed with exception 'java.io.IOException: Bla'.");
+    }
+
 }
