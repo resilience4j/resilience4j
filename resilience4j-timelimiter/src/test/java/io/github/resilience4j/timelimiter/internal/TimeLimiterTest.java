@@ -36,6 +36,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -116,6 +117,25 @@ class TimeLimiterTest {
         assertThatThrownBy(() -> decorated.toCompletableFuture().get())
             .isInstanceOf(ExecutionException.class)
             .hasCauseExactlyInstanceOf(TimeoutException.class);
+    }
+
+    @Test
+    void shouldCancelTimeoutTaskWhenCompletionStageCompletesExceptionally() {
+        TimeLimiter timeLimiter = TimeLimiter.of(Duration.ofMinutes(10));
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1);
+        scheduler = executor;
+        CompletableFuture<Integer> future = new CompletableFuture<>();
+        CompletionStage<Integer> decorated = timeLimiter
+            .decorateCompletionStage(executor, () -> future).get();
+        assertThat(executor.getQueue()).hasSize(1);
+        Future<?> timeoutTask = (Future<?>) executor.getQueue().peek();
+
+        future.completeExceptionally(new IllegalStateException("failed"));
+
+        assertThatThrownBy(() -> decorated.toCompletableFuture().get())
+            .isInstanceOf(ExecutionException.class)
+            .hasCauseExactlyInstanceOf(IllegalStateException.class);
+        assertThat(timeoutTask).isCancelled();
     }
 
     @Test
