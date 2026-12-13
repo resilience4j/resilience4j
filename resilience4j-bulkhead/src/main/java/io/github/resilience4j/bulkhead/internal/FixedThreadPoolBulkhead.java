@@ -142,7 +142,7 @@ public class FixedThreadPoolBulkhead implements ThreadPoolBulkhead {
     public <T> CompletableFuture<T> submit(Callable<T> callable) {
         final CompletableFuture<T> promise = new CompletableFuture<>();
         try {
-            CompletableFuture.supplyAsync(ContextPropagator.decorateSupplier(config.getContextPropagator(),() -> {
+            CompletableFuture.supplyAsync(() -> {
                 try {
                     publishBulkheadEvent(() -> new BulkheadOnCallPermittedEvent(name));
                     return callable.call();
@@ -151,7 +151,7 @@ public class FixedThreadPoolBulkhead implements ThreadPoolBulkhead {
                 } catch (Exception e){
                     throw new CompletionException(e);
                 }
-            }), executorService).whenComplete((result, throwable) -> {
+            }, task -> executeWithContext(task, promise)).whenComplete((result, throwable) -> {
                 publishBulkheadEvent(() -> new BulkheadOnCallFinishedEvent(name));
                 if (throwable != null) {
                     promise.completeExceptionally(throwable);
@@ -173,14 +173,14 @@ public class FixedThreadPoolBulkhead implements ThreadPoolBulkhead {
     public CompletableFuture<Void> submit(Runnable runnable) {
         final CompletableFuture<Void> promise = new CompletableFuture<>();
         try {
-            CompletableFuture.runAsync(ContextPropagator.decorateRunnable(config.getContextPropagator(),() -> {
+            CompletableFuture.runAsync(() -> {
                 try {
                     publishBulkheadEvent(() -> new BulkheadOnCallPermittedEvent(name));
                     runnable.run();
                 } catch (Exception e) {
                     throw new CompletionException(e);
                 }
-            }), executorService).whenComplete((result, throwable) -> {
+            }, task -> executeWithContext(task, promise)).whenComplete((result, throwable) -> {
                 publishBulkheadEvent(() -> new BulkheadOnCallFinishedEvent(name));
                 if (throwable != null) {
                     promise.completeExceptionally(throwable);
@@ -233,6 +233,21 @@ public class FixedThreadPoolBulkhead implements ThreadPoolBulkhead {
     @Override
     public ThreadPoolBulkheadEventPublisher getEventPublisher() {
         return eventProcessor;
+    }
+
+    // The executor task also completes the future and runs the stages already attached to it, such as
+    // fallbacks, so decorate it rather than the call. A failing propagator must still fail the promise.
+    private void executeWithContext(Runnable task, CompletableFuture<?> promise) {
+        Runnable decoratedTask = ContextPropagator.decorateRunnable(config.getContextPropagator(), task);
+        executorService.execute(() -> {
+            try {
+                decoratedTask.run();
+            } catch (Throwable e) {
+                if (!promise.completeExceptionally(new CompletionException(e))) {
+                    throw e;
+                }
+            }
+        });
     }
 
     private void publishBulkheadEvent(Supplier<BulkheadEvent> eventSupplier) {
