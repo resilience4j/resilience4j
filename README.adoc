@@ -504,7 +504,7 @@ Try<String> firstTry = Try.ofSupplier(restrictedSupplier);
 assertThat(firstTry.isSuccess()).isTrue();
 
 // Second call fails, because the call was not permitted
-Try<String> secondTry = Try.of(restrictedSupplier);
+Try<String> secondTry = Try.ofSupplier(restrictedSupplier);
 assertThat(secondTry.isFailure()).isTrue();
 assertThat(secondTry.getCause()).isInstanceOf(RequestNotPermitted.class);
 ----
