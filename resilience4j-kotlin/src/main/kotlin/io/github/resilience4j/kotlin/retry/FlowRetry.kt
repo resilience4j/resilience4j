@@ -22,16 +22,18 @@ import io.github.resilience4j.retry.Retry
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 
 
-fun <T> Flow<T>.retry(retry: Retry): Flow<T> {
+fun <T> Flow<T>.retry(retry: Retry): Flow<T> = flow {
 
     val retryContext = retry.asyncContext<T>()
 
-    return onEach {
+    emitAll(this@retry.onEach {
         val delayMs = retryContext.onResult(it)
         if (delayMs >= 0) {
             delay(delayMs)
@@ -56,7 +58,7 @@ fun <T> Flow<T>.retry(retry: Retry): Flow<T> {
     }.onCompletion { e ->
         if (e == null)
             retryContext.onComplete()
-    }
+    })
 
 }
 
