@@ -163,4 +163,32 @@ class FlowRetryTest {
             assertThat(helloWorldService.invocationCounter).isEqualTo(retry.retryConfig.maxAttempts)
         }
     }
+
+    @Test
+    fun `should start with a fresh retry context every time the flow is collected`() {
+        runBlocking {
+            val retry = Retry.of("testName") {
+                RetryConfig { waitDuration(Duration.ofMillis(10)) }
+            }
+            val metrics = retry.metrics
+            var failuresLeft = 0
+            val retriedFlow = flow {
+                if (failuresLeft > 0) {
+                    failuresLeft--
+                    throw IllegalStateException("BAM!")
+                }
+                emit("Hello world")
+            }.retry(retry)
+
+            failuresLeft = 2
+            val firstResult = retriedFlow.toList()
+            failuresLeft = 2
+            val secondResult = retriedFlow.toList()
+
+            assertThat(firstResult).containsExactly("Hello world")
+            assertThat(secondResult).containsExactly("Hello world")
+            assertThat(metrics.numberOfSuccessfulCallsWithRetryAttempt).isEqualTo(2)
+            assertThat(metrics.numberOfFailedCallsWithRetryAttempt).isZero()
+        }
+    }
 }
