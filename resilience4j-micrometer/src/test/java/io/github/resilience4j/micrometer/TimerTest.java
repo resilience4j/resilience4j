@@ -27,6 +27,7 @@ import static io.github.resilience4j.micrometer.TimerAssertions.thenFailureTimed
 import static io.github.resilience4j.micrometer.TimerAssertions.thenSuccessTimed;
 import static java.util.concurrent.CompletableFuture.completedStage;
 import static java.util.concurrent.CompletableFuture.failedFuture;
+import static org.assertj.core.api.BDDAssertions.catchThrowable;
 import static org.assertj.core.api.BDDAssertions.then;
 
 class TimerTest {
@@ -332,5 +333,19 @@ class TimerTest {
         } catch (IllegalStateException e) {
             thenFailureTimed(registry, timer, e);
         }
+    }
+
+    @Test
+    void shouldTagFailedCompletionStageWithCauseOfCompletionException() {
+        MeterRegistry registry = new SimpleMeterRegistry();
+        Timer timer = of("timer 1", registry);
+        IllegalStateException exception = new IllegalStateException();
+
+        Throwable thrown = catchThrowable(() -> decorateCompletionStage(timer, () -> completedStage("result").thenApply(result -> {
+            throw exception;
+        })).get().toCompletableFuture().get());
+
+        then(thrown).isInstanceOf(ExecutionException.class).hasCause(exception);
+        thenFailureTimed(registry, timer, exception);
     }
 }

@@ -33,6 +33,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -96,7 +97,9 @@ public interface Timer {
             try {
                 supplier.get().whenComplete((result, throwable) -> {
                     if (throwable != null) {
-                        context.onFailure(throwable);
+                        context.onFailure(throwable instanceof CompletionException && throwable.getCause() != null
+                            ? throwable.getCause()
+                            : throwable);
                         promise.completeExceptionally(throwable);
                     } else {
                         context.onSuccess();
