@@ -32,6 +32,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
+import org.springframework.util.ClassUtils;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -95,6 +96,11 @@ public class CircuitBreakerAspect implements Ordered {
     public Object circuitBreakerAroundAdvice(ProceedingJoinPoint proceedingJoinPoint,
         @Nullable CircuitBreaker circuitBreakerAnnotation) throws Throwable {
         Method method = ((MethodSignature) proceedingJoinPoint.getSignature()).getMethod();
+        Method targetMethod = ClassUtils.getMostSpecificMethod(method, proceedingJoinPoint.getTarget().getClass());
+        CircuitBreaker methodAnnotation = targetMethod.getAnnotation(CircuitBreaker.class);
+        if (methodAnnotation != null) {
+            circuitBreakerAnnotation = methodAnnotation;
+        }
         String methodName = method.getDeclaringClass().getName() + "#" + method.getName();
         if (circuitBreakerAnnotation == null) {
             circuitBreakerAnnotation = getCircuitBreakerAnnotation(proceedingJoinPoint);
