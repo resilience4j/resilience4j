@@ -25,7 +25,7 @@ class MaybeCircuitBreakerTest {
 
     @Test
     void shouldSubscribeToMaybeJust() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -41,7 +41,7 @@ class MaybeCircuitBreakerTest {
 
     @Test
     void shouldPropagateError() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -59,7 +59,7 @@ class MaybeCircuitBreakerTest {
 
     @Test
     void shouldEmitErrorWithCallNotPermittedException() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
 
         Maybe.just(1)
             .compose(CircuitBreakerOperator.of(circuitBreaker))
@@ -75,7 +75,7 @@ class MaybeCircuitBreakerTest {
 
     @Test
     void shouldReleasePermissionOnCancel() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
 
         Maybe.just(1)
             .delay(1, TimeUnit.DAYS)

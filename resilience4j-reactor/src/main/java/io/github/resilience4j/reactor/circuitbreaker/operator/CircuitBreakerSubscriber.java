@@ -16,6 +16,7 @@
 package io.github.resilience4j.reactor.circuitbreaker.operator;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerPermit;
 import io.github.resilience4j.reactor.AbstractSubscriber;
 import org.reactivestreams.Subscriber;
 import reactor.core.CoreSubscriber;
@@ -33,17 +34,19 @@ class CircuitBreakerSubscriber<T> extends AbstractSubscriber<T> {
 
     private final CircuitBreaker circuitBreaker;
 
+    private final CircuitBreakerPermit permit;
     private final long start;
     private final boolean singleProducer;
 
     private final AtomicBoolean successSignaled = new AtomicBoolean(false);
     private final AtomicBoolean eventWasEmitted = new AtomicBoolean(false);
 
-    protected CircuitBreakerSubscriber(CircuitBreaker circuitBreaker,
+    protected CircuitBreakerSubscriber(CircuitBreaker circuitBreaker, CircuitBreakerPermit permit,
         CoreSubscriber<? super T> downstreamSubscriber,
         boolean singleProducer) {
         super(downstreamSubscriber);
         this.circuitBreaker = requireNonNull(circuitBreaker);
+        this.permit = permit;
         this.singleProducer = singleProducer;
         this.start = circuitBreaker.getCurrentTimestamp();
     }
@@ -52,7 +55,7 @@ class CircuitBreakerSubscriber<T> extends AbstractSubscriber<T> {
     protected void hookOnNext(T value) {
         if (!isDisposed()) {
             if (singleProducer && successSignaled.compareAndSet(false, true)) {
-                circuitBreaker.onResult(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), value);
+                permit.onResult(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), value);
             }
             eventWasEmitted.set(true);
 
@@ -63,7 +66,7 @@ class CircuitBreakerSubscriber<T> extends AbstractSubscriber<T> {
     @Override
     protected void hookOnComplete() {
         if (successSignaled.compareAndSet(false, true)) {
-            circuitBreaker.onSuccess(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit());
+            permit.onSuccess(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit());
         }
 
         downstreamSubscriber.onComplete();
@@ -73,16 +76,16 @@ class CircuitBreakerSubscriber<T> extends AbstractSubscriber<T> {
     public void hookOnCancel() {
         if (!successSignaled.get()) {
             if (eventWasEmitted.get()) {
-                circuitBreaker.onSuccess(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit());
+                permit.onSuccess(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit());
             } else {
-                circuitBreaker.releasePermission();
+                permit.releasePermission();
             }
         }
     }
 
     @Override
     protected void hookOnError(Throwable e) {
-        circuitBreaker.onError(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), e);
+        permit.onError(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), e);
         downstreamSubscriber.onError(e);
     }
 }

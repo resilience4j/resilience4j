@@ -24,7 +24,7 @@ class FlowableCircuitBreakerTest {
 
     @Test
     void shouldInvokeOnSuccess() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -40,7 +40,7 @@ class FlowableCircuitBreakerTest {
 
     @Test
     void shouldInvokeOnError() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 
@@ -57,7 +57,7 @@ class FlowableCircuitBreakerTest {
 
     @Test
     void shouldEmitErrorWithCallNotPermittedException() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(false);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(null);
 
         Flowable.just("Event 1", "Event 2")
             .compose(CircuitBreakerOperator.of(circuitBreaker))
@@ -72,7 +72,7 @@ class FlowableCircuitBreakerTest {
 
     @Test
     void shouldInvokeReleasePermissionReleaseOnCancel() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
 
         Flowable.just(1)
             .delay(1, TimeUnit.DAYS)
@@ -88,7 +88,7 @@ class FlowableCircuitBreakerTest {
 
     @Test
     void shouldInvokeOnSuccessOnCancelWhenOneEventWasEmitted() {
-        given(circuitBreaker.tryAcquirePermission()).willReturn(true);
+        given(circuitBreaker.tryAcquirePermit()).willReturn(circuitBreaker);
         given(circuitBreaker.getCurrentTimestamp()).willReturn(System.nanoTime());
         given(circuitBreaker.getTimestampUnit()).willReturn(TimeUnit.NANOSECONDS);
 

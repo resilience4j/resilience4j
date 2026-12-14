@@ -16,6 +16,7 @@
 package io.github.resilience4j.reactor.circuitbreaker.operator;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerPermit;
 import reactor.core.CoreSubscriber;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.FluxOperator;
@@ -34,8 +35,9 @@ class FluxCircuitBreaker<T> extends FluxOperator<T, T> {
 
     @Override
     public void subscribe(CoreSubscriber<? super T> actual) {
-        if (circuitBreaker.tryAcquirePermission()) {
-            source.subscribe(new CircuitBreakerSubscriber<>(circuitBreaker, actual, false));
+        CircuitBreakerPermit permit = circuitBreaker.tryAcquirePermit();
+        if (permit != null) {
+            source.subscribe(new CircuitBreakerSubscriber<>(circuitBreaker, permit, actual, false));
         } else {
             Operators.error(actual, createCallNotPermittedException(circuitBreaker));
         }

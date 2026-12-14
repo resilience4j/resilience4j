@@ -41,19 +41,19 @@ suspend fun <T> CircuitBreaker.executeSuspendFunction(
     ignoreThrowablePredicate: (Throwable, CoroutineContext) -> Boolean,
     block: suspend () -> T
 ): T {
-    acquirePermission()
+    val permit = acquirePermit()
     val start = getCurrentTimestamp()
     try {
         val result = block()
         val durationInNanos = getCurrentTimestamp() - start
-        onResult(durationInNanos, TimeUnit.NANOSECONDS, result)
+        permit.onResult(durationInNanos, TimeUnit.NANOSECONDS, result)
         return result
     } catch (exception: Throwable) {
         if (ignoreThrowablePredicate(exception, coroutineContext)) {
-            releasePermission()
+            permit.releasePermission()
         } else {
             val durationInNanos = getCurrentTimestamp() - start
-            onError(durationInNanos, TimeUnit.NANOSECONDS, exception)
+            permit.onError(durationInNanos, TimeUnit.NANOSECONDS, exception)
         }
         throw exception
     }

@@ -16,6 +16,7 @@
 package io.github.resilience4j.rxjava3.circuitbreaker.operator;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerPermit;
 import io.github.resilience4j.rxjava3.AbstractSingleObserver;
 import io.reactivex.rxjava3.core.Single;
 import io.reactivex.rxjava3.core.SingleObserver;
@@ -35,8 +36,9 @@ class SingleCircuitBreaker<T> extends Single<T> {
 
     @Override
     protected void subscribeActual(SingleObserver<? super T> downstream) {
-        if (circuitBreaker.tryAcquirePermission()) {
-            upstream.subscribe(new CircuitBreakerSingleObserver(downstream));
+        CircuitBreakerPermit permit = circuitBreaker.tryAcquirePermit();
+        if (permit != null) {
+            upstream.subscribe(new CircuitBreakerSingleObserver(downstream, permit));
         } else {
             downstream.onSubscribe(EmptyDisposable.INSTANCE);
             downstream.onError(createCallNotPermittedException(circuitBreaker));
@@ -45,26 +47,28 @@ class SingleCircuitBreaker<T> extends Single<T> {
 
     class CircuitBreakerSingleObserver extends AbstractSingleObserver<T> {
 
+        private final CircuitBreakerPermit permit;
         private final long start;
 
-        CircuitBreakerSingleObserver(SingleObserver<? super T> downstreamObserver) {
+        CircuitBreakerSingleObserver(SingleObserver<? super T> downstreamObserver, CircuitBreakerPermit permit) {
             super(downstreamObserver);
+            this.permit = permit;
             this.start = circuitBreaker.getCurrentTimestamp();
         }
 
         @Override
         protected void hookOnError(Throwable e) {
-            circuitBreaker.onError(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), e);
+            permit.onError(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), e);
         }
 
         @Override
         protected void hookOnSuccess(T value) {
-            circuitBreaker.onResult(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), value);
+            permit.onResult(circuitBreaker.getCurrentTimestamp() - start, circuitBreaker.getTimestampUnit(), value);
         }
 
         @Override
         protected void hookOnCancel() {
-            circuitBreaker.releasePermission();
+            permit.releasePermission();
         }
     }
 }
