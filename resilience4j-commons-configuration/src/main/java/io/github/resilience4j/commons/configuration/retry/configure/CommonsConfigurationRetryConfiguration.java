@@ -22,8 +22,11 @@ import io.github.resilience4j.commons.configuration.util.ClassParseUtil;
 import io.github.resilience4j.commons.configuration.util.Constants;
 import io.github.resilience4j.commons.configuration.util.StringParseUtil;
 import io.github.resilience4j.core.IntervalBiFunction;
+import io.github.resilience4j.core.JitterStrategy;
+import io.github.resilience4j.core.JitterValidations;
 import org.apache.commons.configuration2.Configuration;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -48,6 +51,9 @@ public class CommonsConfigurationRetryConfiguration extends CommonRetryConfigura
     private static final String EXPO_MAX_WAIT_DURATION = "exponentialMaxWaitDuration";
     private static final String ENABLE_RANDOMIZED_WAIT = "enableRandomizedWait";
     private static final String RANDOMIZED_WAIT_FACTOR = "randomizedWaitFactor";
+    private static final String JITTER_MS = "jitterMs";
+    private static final String JITTER_STRATEGY = "jitterStrategy";
+    private static final String JITTER_MIN_SPREAD = "jitterMinSpread";
     private static final String FAIL_AFTER_MAX_ATTEMPTS = "failAfterMaxAttempts";
     private CommonsConfigurationRetryConfiguration(){
     }
@@ -130,6 +136,20 @@ public class CommonsConfigurationRetryConfiguration extends CommonRetryConfigura
         }
         if(configuration.containsKey(RANDOMIZED_WAIT_FACTOR)){
             instanceProperties.setRandomizedWaitFactor(configuration.getDouble(RANDOMIZED_WAIT_FACTOR));
+        }
+        if(configuration.containsKey(JITTER_STRATEGY)){
+            instanceProperties.setJitterStrategy(JitterStrategy.fromConfiguration(configuration.getString(JITTER_STRATEGY)));
+        }
+        if(configuration.containsKey(JITTER_MIN_SPREAD)){
+            instanceProperties.setJitterMinSpread(configuration.getDuration(JITTER_MIN_SPREAD));
+        }
+        if(configuration.containsKey(JITTER_MS)){
+            long minSpread = JitterValidations.DEFAULT_MIN_SPREAD_MILLIS;
+            Duration spread = instanceProperties.getJitterMinSpread();
+            if (spread != null) {
+                minSpread = spread.toMillis();
+            }
+            instanceProperties.setJitterMs(JitterValidations.parseJitterMs(configuration.getString(JITTER_MS), minSpread));
         }
         if(configuration.containsKey(FAIL_AFTER_MAX_ATTEMPTS)){
             instanceProperties.setFailAfterMaxAttempts(configuration.getBoolean(FAIL_AFTER_MAX_ATTEMPTS));

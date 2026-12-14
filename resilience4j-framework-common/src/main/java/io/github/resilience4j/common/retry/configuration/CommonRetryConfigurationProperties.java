@@ -176,38 +176,52 @@ public class CommonRetryConfigurationProperties extends CommonProperties {
         // these take precedence over deprecated properties. Setting one or the other will still work.
         Duration waitDuration = properties.getWaitDuration();
         if (waitDuration != null && waitDuration.toMillis() >= 0) {
-            if (Boolean.TRUE.equals(properties.getEnableExponentialBackoff()) &&
-                Boolean.TRUE.equals(properties.getEnableRandomizedWait())) {
-                configureExponentialBackoffAndRandomizedWait(properties, builder);
-            } else if (Boolean.TRUE.equals(properties.getEnableExponentialBackoff())) {
+            if (Boolean.TRUE.equals(properties.getEnableExponentialBackoff())) {
                 configureExponentialBackoff(properties, builder);
-            } else if (Boolean.TRUE.equals(properties.getEnableRandomizedWait())) {
-                configureRandomizedWait(properties, builder);
             } else {
                 builder.waitDuration(waitDuration);
             }
         }
+        configureJitter(properties, builder);
     }
 
-    private void configureExponentialBackoffAndRandomizedWait(InstanceProperties properties, RetryConfig.Builder<Object> builder) {
-        Duration waitDuration = properties.getWaitDuration();
-        Double backoffMultiplier = properties.getExponentialBackoffMultiplier();
-        Double randomizedWaitFactor = properties.getRandomizedWaitFactor();
-        Duration maxWaitDuration = properties.getExponentialMaxWaitDuration();
-        if (maxWaitDuration != null &&
-            randomizedWaitFactor != null &&
-            backoffMultiplier != null) {
-            withIntervalBiFunction(builder,
-                    IntervalFunction.ofExponentialRandomBackoff(waitDuration, backoffMultiplier, randomizedWaitFactor, maxWaitDuration));
-        } else if (randomizedWaitFactor != null &&
-            backoffMultiplier != null) {
-            withIntervalBiFunction(builder,
-                    IntervalFunction.ofExponentialRandomBackoff(waitDuration, backoffMultiplier, randomizedWaitFactor));
-        } else if (backoffMultiplier != null) {
-            withIntervalBiFunction(builder, IntervalFunction.ofExponentialRandomBackoff(waitDuration, backoffMultiplier));
-        } else {
-            withIntervalBiFunction(builder, IntervalFunction.ofExponentialRandomBackoff(waitDuration));
+    /**
+     * Randomization is applied when the retry waits, not inside the interval function. That keeps
+     * the base schedule (fixed or exponential) deterministic and lets each call carry its own salt.
+     * {@code enableRandomizedWait} still selects {@link JitterStrategy#RANDOMIZED} when
+     * {@code jitterStrategy} is not set.
+     */
+    private void configureJitter(InstanceProperties properties, RetryConfig.Builder<Object> builder) {
+        JitterStrategy strategy = resolveJitterStrategy(properties);
+        boolean randomized = strategy == JitterStrategy.RANDOMIZED;
+        boolean configured = strategy != JitterStrategy.NONE
+            || properties.getJitterMs() != null
+            || properties.getJitterMinSpread() != null
+            || (randomized && properties.getRandomizedWaitFactor() != null);
+        if (!configured) {
+            return;
         }
+        JitterConfig jitter = JitterConfig.of(strategy);
+        if (properties.getJitterMinSpread() != null) {
+            jitter = jitter.minSpread(properties.getJitterMinSpread());
+        }
+        if (randomized && properties.getRandomizedWaitFactor() != null) {
+            jitter = jitter.randomizationFactor(properties.getRandomizedWaitFactor());
+        }
+        if (properties.getJitterMs() != null) {
+            jitter = jitter.withJitterMs(properties.getJitterMs());
+        }
+        builder.jitter(jitter);
+    }
+
+    private JitterStrategy resolveJitterStrategy(InstanceProperties properties) {
+        if (properties.getJitterStrategy() != null) {
+            return properties.getJitterStrategy();
+        }
+        if (Boolean.TRUE.equals(properties.getEnableRandomizedWait())) {
+            return JitterStrategy.RANDOMIZED;
+        }
+        return JitterStrategy.NONE;
     }
 
     private void configureExponentialBackoff(InstanceProperties properties, RetryConfig.Builder<Object> builder) {
@@ -221,16 +235,6 @@ public class CommonRetryConfigurationProperties extends CommonProperties {
             withIntervalBiFunction(builder, IntervalFunction.ofExponentialBackoff(waitDuration, backoffMultiplier));
         } else {
             withIntervalBiFunction(builder, IntervalFunction.ofExponentialBackoff(waitDuration));
-        }
-    }
-
-    private void configureRandomizedWait(InstanceProperties properties, RetryConfig.Builder<Object> builder) {
-        Duration waitDuration = properties.getWaitDuration();
-        Double randomizedWaitFactor = properties.getRandomizedWaitFactor();
-        if (randomizedWaitFactor != null) {
-            withIntervalBiFunction(builder, IntervalFunction.ofRandomized(waitDuration, randomizedWaitFactor));
-        } else {
-            withIntervalBiFunction(builder, IntervalFunction.ofRandomized(waitDuration));
         }
     }
 
@@ -321,6 +325,24 @@ public class CommonRetryConfigurationProperties extends CommonProperties {
          * randomized delay factor value
          */
         private Double randomizedWaitFactor;
+
+        /**
+         * Client jitter budget in whole milliseconds. Omitted means no extra budget.
+         */
+        @Nullable
+        private Long jitterMs;
+
+        /**
+         * Named jitter strategy. When unset, {@code enableRandomizedWait} still selects randomized.
+         */
+        @Nullable
+        private JitterStrategy jitterStrategy;
+
+        /**
+         * Minimum width of a jitter window, in a whole number of milliseconds.
+         */
+        @Nullable
+        private Duration jitterMinSpread;
 
         /**
          * flag to enable explicit MaxRetriesExceededException to be thrown when max retries are exceeded
@@ -499,6 +521,55 @@ public class CommonRetryConfigurationProperties extends CommonProperties {
             }
             this.randomizedWaitFactor = randomizedWaitFactor;
             return this;
+        }
+
+        @Nullable
+        public Long getJitterMs() {
+            return jitterMs;
+        }
+
+        /**
+         * Sets the client jitter budget. {@code null}, {@code 0}, and negative values are rejected.
+         * Leave the property unset to disable the extra budget. Non-numeric text is rejected by
+         * {@link JitterValidations#parseJitterMs(String, long)} before this setter is called.
+         */
+        public InstanceProperties setJitterMs(Long jitterMs) {
+            this.jitterMs = JitterValidations.requireJitterMs(jitterMs, currentMinSpreadMillis());
+            return this;
+        }
+
+        @Nullable
+        public JitterStrategy getJitterStrategy() {
+            return jitterStrategy;
+        }
+
+        public InstanceProperties setJitterStrategy(JitterStrategy jitterStrategy) {
+            if (jitterStrategy == null) {
+                throw new IllegalArgumentException("jitterStrategy must not be null");
+            }
+            this.jitterStrategy = jitterStrategy;
+            return this;
+        }
+
+        @Nullable
+        public Duration getJitterMinSpread() {
+            return jitterMinSpread;
+        }
+
+        public InstanceProperties setJitterMinSpread(Duration jitterMinSpread) {
+            long millis = JitterValidations.requireMinSpreadMillis(jitterMinSpread);
+            if (this.jitterMs != null) {
+                JitterValidations.requireJitterMs(this.jitterMs, millis);
+            }
+            this.jitterMinSpread = Duration.ofMillis(millis);
+            return this;
+        }
+
+        private long currentMinSpreadMillis() {
+            if (jitterMinSpread == null) {
+                return JitterValidations.DEFAULT_MIN_SPREAD_MILLIS;
+            }
+            return jitterMinSpread.toMillis();
         }
 
         @Nullable
