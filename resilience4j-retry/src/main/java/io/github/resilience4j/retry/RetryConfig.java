@@ -21,6 +21,7 @@ package io.github.resilience4j.retry;
 
 import io.github.resilience4j.core.IntervalBiFunction;
 import io.github.resilience4j.core.IntervalFunction;
+import io.github.resilience4j.core.JitterConfig;
 import io.github.resilience4j.core.lang.Nullable;
 import io.github.resilience4j.core.predicate.PredicateCreator;
 
@@ -65,6 +66,8 @@ public class RetryConfig implements Serializable {
     private transient IntervalFunction intervalFunction;
 
     private transient IntervalBiFunction intervalBiFunction = DEFAULT_INTERVAL_BI_FUNCTION;
+
+    private JitterConfig jitterConfig = JitterConfig.none();
 
     // The final exception predicate
     private transient Predicate<Throwable> exceptionPredicate;
@@ -163,6 +166,13 @@ public class RetryConfig implements Serializable {
         return consumeResultBeforeRetryAttempt;
     }
 
+    /**
+     * @return the jitter applied on top of the base interval. Never {@code null}.
+     */
+    public JitterConfig getJitterConfig() {
+        return jitterConfig == null ? JitterConfig.none() : jitterConfig;
+    }
+
     @Override
     public String toString() {
         return "RetryConfig{" +
@@ -173,6 +183,7 @@ public class RetryConfig implements Serializable {
             ", retryOnExceptionPredicate=" + retryOnExceptionPredicate +
             ", retryOnResultPredicate=" + retryOnResultPredicate +
             ", intervalBiFunction=" + intervalBiFunction +
+            ", jitterConfig=" + jitterConfig +
             ", consumeResultBeforeRetryAttempt=" + consumeResultBeforeRetryAttempt +
             ", retryExceptions=" + Arrays.toString(retryExceptions) +
             ", ignoreExceptions=" + Arrays.toString(ignoreExceptions) +
@@ -196,6 +207,8 @@ public class RetryConfig implements Serializable {
         @Nullable
         private IntervalBiFunction<T> intervalBiFunction;
 
+        private JitterConfig jitterConfig = JitterConfig.none();
+
         @Nullable
         BiConsumer<Integer, T> consumeResultBeforeRetryAttempt;
 
@@ -217,6 +230,7 @@ public class RetryConfig implements Serializable {
             this.writableStackTraceEnabled = baseConfig.writableStackTraceEnabled;
             this.retryExceptions = baseConfig.retryExceptions;
             this.ignoreExceptions = baseConfig.ignoreExceptions;
+            this.jitterConfig = baseConfig.getJitterConfig();
             if (baseConfig.intervalFunction != null) {
                 this.intervalFunction = baseConfig.intervalFunction;
             } else {
@@ -318,6 +332,48 @@ public class RetryConfig implements Serializable {
         }
 
         /**
+         * Spreads the base wait using {@code jitter}. A client {@code jitterMs} already set on
+         * this builder is kept when {@code jitter} does not set one, and is checked again against
+         * the new minimum spread.
+         *
+         * @param jitter the jitter configuration
+         * @return this builder
+         */
+        public Builder<T> jitter(JitterConfig jitter) {
+            if (jitter == null) {
+                throw new IllegalArgumentException("jitter must not be null");
+            }
+            JitterConfig current = this.jitterConfig == null ? JitterConfig.none() : this.jitterConfig;
+            JitterConfig merged = jitter;
+            if (merged.getJitterMs() == null && current.getJitterMs() != null) {
+                merged = merged.withJitterMs(current.getJitterMs());
+            }
+            this.jitterConfig = merged;
+            return this;
+        }
+
+        /**
+         * Client jitter budget in whole milliseconds. The budget is not added as a fixed offset.
+         * Each wait draws a value from it and adds a per-call salt. {@code null}, {@code 0}, and
+         * negative values are rejected.
+         *
+         * @param jitterMs the jitter budget
+         * @return this builder
+         */
+        public Builder<T> jitterMs(Long jitterMs) {
+            JitterConfig current = this.jitterConfig == null ? JitterConfig.none() : this.jitterConfig;
+            this.jitterConfig = current.withJitterMs(jitterMs);
+            return this;
+        }
+
+        /**
+         * @see #jitterMs(Long)
+         */
+        public Builder<T> jitterMs(long jitterMs) {
+            return jitterMs(Long.valueOf(jitterMs));
+        }
+
+        /**
          * Configures a Predicate which evaluates if an exception should be retried. The Predicate
          * must return true if the exception should be retried, otherwise it must return false.
          *
@@ -398,6 +454,7 @@ public class RetryConfig implements Serializable {
             config.intervalFunction = createIntervalFunction();
             config.intervalBiFunction = Optional.ofNullable(intervalBiFunction)
                 .orElse(IntervalBiFunction.ofIntervalFunction(config.intervalFunction));
+            config.jitterConfig = jitterConfig == null ? JitterConfig.none() : jitterConfig;
             return config;
         }
 

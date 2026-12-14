@@ -144,6 +144,18 @@ public class ConfigUtils {
             baseProperties.getEventConsumerBufferSize() != null) {
             instanceProperties.setEventConsumerBufferSize(baseProperties.getEventConsumerBufferSize());
         }
+        if (instanceProperties.getJitterStrategy() == null &&
+            baseProperties.getJitterStrategy() != null) {
+            instanceProperties.setJitterStrategy(baseProperties.getJitterStrategy());
+        }
+        if (instanceProperties.getJitterMinSpread() == null &&
+            baseProperties.getJitterMinSpread() != null) {
+            instanceProperties.setJitterMinSpread(baseProperties.getJitterMinSpread());
+        }
+        if (instanceProperties.getJitterMs() == null &&
+            baseProperties.getJitterMs() != null) {
+            instanceProperties.setJitterMs(baseProperties.getJitterMs());
+        }
     }
 
 	/**

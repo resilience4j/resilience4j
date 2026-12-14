@@ -21,6 +21,9 @@ package io.github.resilience4j.retry.internal;
 import io.github.resilience4j.core.EventConsumer;
 import io.github.resilience4j.core.EventProcessor;
 import io.github.resilience4j.core.IntervalBiFunction;
+import io.github.resilience4j.core.JitterCalculator;
+import io.github.resilience4j.core.JitterConfig;
+import io.github.resilience4j.core.JitterRandom;
 import io.github.resilience4j.core.functions.CheckedConsumer;
 import io.github.resilience4j.core.functions.Either;
 import io.github.resilience4j.core.lang.Nullable;
@@ -33,9 +36,11 @@ import io.github.resilience4j.retry.event.*;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
+import java.util.SplittableRandom;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
@@ -149,6 +154,7 @@ public class RetryImpl<T> implements Retry {
         private final AtomicInteger numOfAttempts = new AtomicInteger(0);
         private final AtomicReference<Exception> lastException = new AtomicReference<>();
         private final AtomicReference<RuntimeException> lastRuntimeException = new AtomicReference<>();
+        private final JitterSession jitterSession = new JitterSession();
 
         private ContextImpl() {
         }
@@ -256,7 +262,7 @@ public class RetryImpl<T> implements Retry {
 
         private void waitIntervalAfterException(int currentNumOfAttempts, Either<Throwable, T> either) throws Exception{
             // wait interval until the next attempt should start
-            long interval = intervalBiFunction.apply(numOfAttempts.get(), either);
+            long interval = applyJitter(jitterSession, intervalBiFunction.apply(numOfAttempts.get(), either));
 
             if (interval < 0) {
                 publishRetryEvent(() -> new RetryOnErrorEvent(getName(), currentNumOfAttempts, either.swap().getOrNull()));
@@ -276,7 +282,7 @@ public class RetryImpl<T> implements Retry {
 
         private void waitIntervalAfterRuntimeException(int currentNumOfAttempts, Either<Throwable, T> either) {
             // wait interval until the next attempt should start
-            long interval = intervalBiFunction.apply(numOfAttempts.get(), either);
+            long interval = applyJitter(jitterSession, intervalBiFunction.apply(numOfAttempts.get(), either));
 
             if (interval < 0) {
                 publishRetryEvent(() -> new RetryOnErrorEvent(getName(), currentNumOfAttempts, either.swap().getOrNull()));
@@ -312,6 +318,7 @@ public class RetryImpl<T> implements Retry {
 
         private final AtomicInteger numOfAttempts = new AtomicInteger(0);
         private final AtomicReference<Throwable> lastException = new AtomicReference<>();
+        private final JitterSession jitterSession = new JitterSession();
 
         @Override
         public void onComplete() {
@@ -374,7 +381,7 @@ public class RetryImpl<T> implements Retry {
                 return -1;
             }
 
-            long interval = intervalBiFunction.apply(attempt, Either.left(throwable));
+            long interval = applyJitter(jitterSession, intervalBiFunction.apply(attempt, Either.left(throwable)));
 
             if (interval < 0) {
                 publishRetryEvent(() -> new RetryOnErrorEvent(getName(), attempt, throwable));
@@ -397,12 +404,55 @@ public class RetryImpl<T> implements Retry {
                 if(consumeResultBeforeRetryAttempt != null){
                     consumeResultBeforeRetryAttempt.accept(currentNumOfAttempts, result);
                 }
-                Long interval = intervalBiFunction.apply(currentNumOfAttempts, Either.right(result));
+                Long interval = applyJitter(jitterSession,
+                    intervalBiFunction.apply(currentNumOfAttempts, Either.right(result)));
                 publishRetryEvent(() -> new RetryOnRetryEvent(getName(), currentNumOfAttempts, null, interval));
                 return interval;
             }
 
             return -1;
+        }
+    }
+
+    private long applyJitter(JitterSession session, long baseMillis) {
+        JitterConfig jitterConfig = config.getJitterConfig();
+        if (!jitterConfig.isActive() || baseMillis < 0) {
+            return baseMillis;
+        }
+        synchronized (session) {
+            long waited = JitterCalculator.apply(baseMillis, jitterConfig, name, session.contextSeed,
+                session.previousSleep, session.hasPrevious, session);
+            session.previousSleep = waited;
+            session.hasPrevious = true;
+            return waited;
+        }
+    }
+
+    /**
+     * Randomness and decorrelated-jitter memory for a single call. A shared {@link Retry} is used
+     * by many concurrent calls, so this state must not live on the retry instance.
+     */
+    private final class JitterSession implements JitterRandom {
+
+        private final SplittableRandom random;
+        private final long contextSeed;
+        private long previousSleep;
+        private boolean hasPrevious;
+
+        private JitterSession() {
+            long entropy = ThreadLocalRandom.current().nextLong();
+            this.contextSeed = entropy ^ name.hashCode();
+            this.random = new SplittableRandom(contextSeed);
+        }
+
+        @Override
+        public long nextLong(long bound) {
+            return random.nextLong(bound);
+        }
+
+        @Override
+        public double nextDouble() {
+            return random.nextDouble();
         }
     }
 
