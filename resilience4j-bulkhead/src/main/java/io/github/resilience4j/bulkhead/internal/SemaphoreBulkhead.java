@@ -333,7 +333,9 @@ public class SemaphoreBulkhead implements Bulkhead {
                 } catch (RuntimeException e) {
                     if (consumerFailure == null) {
                         consumerFailure = e;
-                    } else {
+                    } else if (consumerFailure != e) {
+                        // a consumer may rethrow the same exception instance;
+                        // adding it to itself would throw and stall the loop
                         consumerFailure.addSuppressed(e);
                     }
                 } finally {
