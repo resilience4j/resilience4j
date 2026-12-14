@@ -693,6 +693,66 @@ class CircuitBreakerConfigTest {
         then(recordExceptionPredicate.test(new ExtendsExtendsException())).isTrue();
     }
 
+    @Test
+    void builtConfigShouldNotChangeWhenTheBuilderChangesWithPrecedenceEnabled() {
+        Builder builder = custom()
+                .ignoreExceptions(BusinessException.class)
+                .enableIgnoreExceptionsPrecedence();
+        CircuitBreakerConfig circuitBreakerConfig = builder.build();
+
+        builder.ignoreExceptions(ExtendsException.class);
+
+        // the built config keeps the ignore exceptions it was built with
+        then(circuitBreakerConfig.getRecordExceptionPredicate().test(new BusinessException())).isFalse();
+        then(circuitBreakerConfig.getRecordExceptionPredicate().test(new ExtendsException())).isTrue();
+        then(circuitBreakerConfig.getIgnoreExceptionPredicate().test(new BusinessException())).isTrue();
+        then(circuitBreakerConfig.getIgnoreExceptionPredicate().test(new ExtendsException())).isFalse();
+        // and the next build uses the new ones
+        CircuitBreakerConfig rebuiltConfig = builder.build();
+        then(rebuiltConfig.getRecordExceptionPredicate().test(new BusinessException())).isTrue();
+        then(rebuiltConfig.getRecordExceptionPredicate().test(new ExtendsException())).isFalse();
+    }
+
+    @Test
+    void circuitBreakerShouldRecordAFailureWhenTheBuilderChangesAfterBuildWithPrecedenceEnabled() {
+        Builder builder = custom()
+                .ignoreExceptions(BusinessException.class)
+                .enableIgnoreExceptionsPrecedence();
+        CircuitBreaker circuitBreaker = CircuitBreaker.of("testName", builder.build());
+
+        builder.ignoreExceptions(ExtendsException.class);
+        circuitBreaker.onError(0, TimeUnit.NANOSECONDS, new ExtendsException());
+
+        then(circuitBreaker.getMetrics().getNumberOfFailedCalls()).isOne();
+        then(circuitBreaker.getMetrics().getNumberOfSuccessfulCalls()).isZero();
+    }
+
+    @Test
+    void derivedConfigShouldNotChangeWhenTheBaseBuilderChangesWithPrecedenceEnabled() {
+        Builder baseBuilder = custom()
+                .ignoreExceptions(BusinessException.class)
+                .enableIgnoreExceptionsPrecedence();
+        CircuitBreakerConfig derivedConfig = from(baseBuilder.build()).build();
+
+        baseBuilder.ignoreExceptions(ExtendsException.class);
+
+        then(derivedConfig.getRecordExceptionPredicate().test(new BusinessException())).isFalse();
+        then(derivedConfig.getRecordExceptionPredicate().test(new ExtendsException())).isTrue();
+    }
+
+    @Test
+    void builtConfigShouldNotChangeWhenTheBuilderChangesWithPrecedenceDisabled() {
+        Builder builder = custom()
+                .ignoreExceptions(BusinessException.class);
+        CircuitBreakerConfig circuitBreakerConfig = builder.build();
+
+        builder.ignoreExceptions(ExtendsException.class);
+
+        then(circuitBreakerConfig.getRecordExceptionPredicate().test(new ExtendsException())).isTrue();
+        then(circuitBreakerConfig.getIgnoreExceptionPredicate().test(new BusinessException())).isTrue();
+        then(circuitBreakerConfig.getIgnoreExceptionPredicate().test(new ExtendsException())).isFalse();
+    }
+
     private static class ExtendsException extends Exception {
 
         ExtendsException() {
