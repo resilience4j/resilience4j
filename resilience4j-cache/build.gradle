@@ -1,9 +1,0 @@
-dependencies {
-    api(project(":resilience4j-core"))
-    api(libs.jcache)
-
-    testImplementation(project(":resilience4j-rxjava2"))
-    testImplementation(libs.rxjava2)
-    testImplementation(testFixtures(project(":resilience4j-core")))
-}
-ext.moduleName = "io.github.resilience4j.cache"

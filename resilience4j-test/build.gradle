@@ -1,9 +1,0 @@
-//artifactoryPublish.skip = true
-sonarqube.skipProject = true
-dependencies {
-    api(libs.rxjava2)
-
-    implementation(project(":resilience4j-core"))
-    implementation(libs.vavr)
-}
-ext.moduleName = "io.github.resilience4j.test"
