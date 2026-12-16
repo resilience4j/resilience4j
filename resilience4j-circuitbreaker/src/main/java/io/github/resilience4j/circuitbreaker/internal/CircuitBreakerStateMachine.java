@@ -822,7 +822,18 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
 
             try {
                 if (isOpen.compareAndSet(true, false)) {
-                    transitionToHalfOpenState();
+                    try {
+                        transitionToHalfOpenState();
+                    } catch (Throwable t) {
+                        // The transition failed before this OpenState was replaced (e.g. the
+                        // scheduler rejected the HalfOpenState's timeout task). Re-arm the flag,
+                        // otherwise this OpenState stays current with isOpen == false and every
+                        // later tryAcquirePermission() call recurses until StackOverflowError.
+                        if (stateReference.get() == this) {
+                            isOpen.set(true);
+                        }
+                        throw t;
+                    }
                 }
             } finally {
                 lock.unlock();
