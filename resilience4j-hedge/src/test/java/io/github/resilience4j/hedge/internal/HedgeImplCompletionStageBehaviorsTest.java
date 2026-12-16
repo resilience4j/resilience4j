@@ -20,6 +20,7 @@ package io.github.resilience4j.hedge.internal;
 
 import io.github.resilience4j.core.ContextAwareScheduledThreadPoolExecutor;
 import io.github.resilience4j.core.ContextPropagator;
+import io.github.resilience4j.core.metrics.Snapshot;
 import io.github.resilience4j.hedge.Hedge;
 import io.github.resilience4j.hedge.HedgeConfig;
 import io.github.resilience4j.hedge.event.HedgeEvent;
@@ -28,9 +29,15 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 
 import java.time.Duration;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
@@ -83,6 +90,170 @@ class HedgeImplCompletionStageBehaviorsTest {
             event -> logger.info(event.getEventType().toString())
         );
         CompletableFuture<String> hedged = (CompletableFuture<String>) hedge.decorateCompletionStage(futureSupplier).get();
+    }
+
+
+    @Test
+    void shouldLearnTheTimeOfAPrimaryThatLosesTheRace() throws Exception {
+        Hedge hedge = Hedge.of(HedgeConfig.custom().averagePlusAmountDuration(0, false, 10).build());
+        ControlledCall call = new ControlledCall(hedge);
+        call.hedgedCallWins();
+        assertThat(primaryTimes(hedge).getTotalNumberOfCalls()).isZero();
+
+        Thread.sleep(20);
+        long completedBefore = System.nanoTime();
+        call.primary.complete(PRIMARY);
+        long completedAfter = System.nanoTime();
+
+        // On master a primary that loses the race is never recorded.
+        Snapshot times = primaryTimes(hedge);
+        assertThat(times.getTotalNumberOfCalls()).isOne();
+        assertThat(times.getTotalDuration().toMillis())
+            .isBetween(millis(completedBefore - call.startedAfter), millis(completedAfter - call.startedBefore));
+    }
+
+    @Test
+    void shouldRecordEachPrimaryOnceWhoeverWins() throws Exception {
+        Hedge hedge = Hedge.of(HedgeConfig.custom().averagePlusAmountDuration(0, false, 10).build());
+        ControlledCall primaryWins = new ControlledCall(hedge);
+        primaryWins.primary.complete(PRIMARY);
+        assertThat(primaryWins.result.get(5, TimeUnit.SECONDS)).isEqualTo(PRIMARY);
+        primaryWins.hedgedCall.complete(HEDGED);
+
+        ControlledCall hedgedWins = new ControlledCall(hedge);
+        hedgedWins.hedgedCallWins();
+        hedgedWins.primary.complete(PRIMARY);
+
+        assertThat(primaryTimes(hedge).getTotalNumberOfCalls()).isEqualTo(2);
+    }
+
+    @Test
+    void shouldRecordAFailedPrimaryThatLosesTheRaceOnlyWhenMeasuringErrors() throws Exception {
+        Hedge measuringErrors = Hedge.of(HedgeConfig.custom().averagePlusAmountDuration(0, true, 10).build());
+        ControlledCall call = new ControlledCall(measuringErrors);
+        call.hedgedCallWins();
+        call.primary.completeExceptionally(PRIMARY_RUNTIME_EXCEPTION);
+        assertThat(primaryTimes(measuringErrors).getTotalNumberOfCalls()).isOne();
+        assertThat(primaryTimes(measuringErrors).getNumberOfFailedCalls()).isOne();
+
+        Hedge notMeasuringErrors = Hedge.of(HedgeConfig.custom().averagePlusAmountDuration(0, false, 10).build());
+        call = new ControlledCall(notMeasuringErrors);
+        call.hedgedCallWins();
+        call.primary.completeExceptionally(PRIMARY_RUNTIME_EXCEPTION);
+        assertThat(primaryTimes(notMeasuringErrors).getTotalNumberOfCalls()).isZero();
+    }
+
+    @Test
+    void shouldNotRecordAPrimaryCancelledAfterTheHedgedCallWins() throws Exception {
+        Hedge hedge = Hedge.of(HedgeConfig.custom().averagePlusAmountDuration(0, true, 10).build());
+        ControlledCall cancelled = new ControlledCall(hedge);
+        cancelled.hedgedCallWins();
+        cancelled.primary.cancel(true);
+
+        ControlledCall cancelledInside = new ControlledCall(hedge);
+        cancelledInside.hedgedCallWins();
+        cancelledInside.primary.completeExceptionally(new CompletionException(new CancellationException()));
+        ControlledCall finished = new ControlledCall(hedge);
+        finished.hedgedCallWins();
+        finished.primary.complete(PRIMARY);
+
+        // Only the primary that finished is recorded.
+        assertThat(primaryTimes(hedge).getTotalNumberOfCalls()).isOne();
+        assertThat(primaryTimes(hedge).getNumberOfFailedCalls()).isZero();
+    }
+
+    @Test
+    void shouldRecordAPrimaryCancelledBeforeTheHedgedCallFinishesOnceAsTheWinner() throws Exception {
+        Hedge hedge = Hedge.of(HedgeConfig.custom().averagePlusAmountDuration(0, true, 10).build());
+        ControlledCall call = new ControlledCall(hedge);
+        call.primary.cancel(true);
+        assertThat(call.result).failsWithin(5, TimeUnit.SECONDS);
+        call.hedgedCall.complete(HEDGED);
+        ControlledCall finished = new ControlledCall(hedge);
+        finished.hedgedCallWins();
+        finished.primary.complete(PRIMARY);
+
+        // The cancelled primary decided its race as a failure and is recorded once, as before this change; the
+        // primary that lost and finished is recorded once too.
+        assertThat(primaryTimes(hedge).getTotalNumberOfCalls()).isEqualTo(2);
+        assertThat(primaryTimes(hedge).getNumberOfFailedCalls()).isOne();
+    }
+
+    @Test
+    void shouldRecordAPrimaryThatFinishedBeforeLosingWithoutWaitingForItsOtherCallbacks() throws Exception {
+        Hedge hedge = Hedge.of(HedgeConfig.custom().averagePlusAmountDuration(0, false, 10).build());
+        ControlledCall call = new ControlledCall(hedge);
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        // A callback of the caller's on the primary future, attached after the call started. CompletableFuture runs
+        // the most recently attached callback first, so it holds the completing thread before the hedge sees the
+        // primary finish, and the hedged call wins although the primary is already complete.
+        call.primary.thenRun(() -> await(release));
+        call.primary.thenRun(holding::countDown);
+        long completedBefore = System.nanoTime();
+        Thread completer = new Thread(() -> call.primary.complete(PRIMARY));
+        completer.start();
+        try {
+            assertThat(holding.await(5, TimeUnit.SECONDS)).isTrue();
+            call.hedgedCallWins();
+            long wonAfter = System.nanoTime();
+
+            Snapshot times = primaryTimes(hedge);
+            assertThat(times.getTotalNumberOfCalls()).isOne();
+            assertThat(times.getTotalDuration().toMillis())
+                .isBetween(millis(completedBefore - call.startedAfter), millis(wonAfter - call.startedBefore));
+        } finally {
+            release.countDown();
+            completer.join(5000);
+        }
+        assertThat(primaryTimes(hedge).getTotalNumberOfCalls()).isOne();
+    }
+
+    /** The primary call times the hedge has learned from. */
+    private static Snapshot primaryTimes(Hedge hedge) {
+        return ((AverageDurationSupplier) hedge.getDurationSupplier()).metrics.getSnapshot();
+    }
+
+    private static long millis(long nanos) {
+        return TimeUnit.NANOSECONDS.toMillis(nanos);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** One decorated call whose primary and hedged futures the test completes by hand. */
+    private static final class ControlledCall {
+        final CompletableFuture<String> primary = new CompletableFuture<>();
+        final CompletableFuture<String> hedgedCall = new CompletableFuture<>();
+        final CountDownLatch hedgedCallStarted = new CountDownLatch(1);
+        final CompletableFuture<String> result;
+        final long startedBefore;
+        final long startedAfter;
+
+        ControlledCall(Hedge hedge) {
+            AtomicBoolean primaryStarted = new AtomicBoolean();
+            Supplier<CompletionStage<String>> supplier = () -> {
+                if (primaryStarted.compareAndSet(false, true)) {
+                    return primary;
+                }
+                hedgedCallStarted.countDown();
+                return hedgedCall;
+            };
+            startedBefore = System.nanoTime();
+            result = hedge.decorateCompletionStage(supplier).get().toCompletableFuture();
+            startedAfter = System.nanoTime();
+        }
+
+        void hedgedCallWins() throws Exception {
+            assertThat(hedgedCallStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            hedgedCall.complete(HEDGED);
+            assertThat(result.get(5, TimeUnit.SECONDS)).isEqualTo(HEDGED);
+        }
     }
 
 
