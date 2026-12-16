@@ -687,7 +687,11 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
     private class OpenState implements CircuitBreakerState {
 
         private final int attempts;
-        private final Instant retryAfterWaitDuration;
+        private final long waitDurationInMillis;
+        // The clock reading when this state was entered, for a wait given as a duration; null for one given as an instant.
+        @Nullable
+        private final Instant openedAt;
+        private final AtomicReference<Instant> retryAfterWaitDuration;
         private final CircuitBreakerMetrics circuitBreakerMetrics;
         private final AtomicBoolean isOpen;
 
@@ -704,19 +708,26 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         OpenState(final int attempts, final long waitDurationInMillis, CircuitBreakerMetrics circuitBreakerMetrics) {
-            this(attempts, waitDurationInMillis, clock.instant().plus(waitDurationInMillis, MILLIS),
+            this(attempts, waitDurationInMillis, clock.instant(), circuitBreakerMetrics);
+        }
+
+        private OpenState(final int attempts, final long waitDurationInMillis, final Instant openedAt,
+                          CircuitBreakerMetrics circuitBreakerMetrics) {
+            this(attempts, waitDurationInMillis, openedAt, openedAt.plus(waitDurationInMillis, MILLIS),
                 circuitBreakerMetrics);
         }
 
         OpenState(final int attempts, final Instant waitUntil, CircuitBreakerMetrics circuitBreakerMetrics) {
-            this(attempts, Duration.between(clock.instant(), waitUntil).toMillis(), waitUntil,
+            this(attempts, Duration.between(clock.instant(), waitUntil).toMillis(), null, waitUntil,
                 circuitBreakerMetrics);
         }
 
-        OpenState(final int attempts, final long waitDurationInMillis, final Instant retryAfterWaitDuration,
-                  CircuitBreakerMetrics circuitBreakerMetrics) {
+        OpenState(final int attempts, final long waitDurationInMillis, @Nullable final Instant openedAt,
+                  final Instant retryAfterWaitDuration, CircuitBreakerMetrics circuitBreakerMetrics) {
             this.attempts = attempts;
-            this.retryAfterWaitDuration = retryAfterWaitDuration;
+            this.waitDurationInMillis = waitDurationInMillis;
+            this.openedAt = openedAt;
+            this.retryAfterWaitDuration = new AtomicReference<>(retryAfterWaitDuration);
             this.circuitBreakerMetrics = circuitBreakerMetrics;
 
             if (circuitBreakerConfig.isAutomaticTransitionFromOpenToHalfOpenEnabled()) {
@@ -738,8 +749,11 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
          */
         @Override
         public boolean tryAcquirePermission() {
-            // Thread-safe
-            if (clock.instant().isAfter(retryAfterWaitDuration)) {
+            // Thread-safe. Whether the wait is over is decided only from the end read before the clock, so a clock
+            // reading is never compared with an end another thread moved after it was taken.
+            Instant retryAfter = retryAfterWaitDuration.get();
+            Instant now = clock.instant();
+            if (now.isAfter(retryAfter)) {
                 toHalfOpenState();
                 // Check if the call is allowed to run in HALF_OPEN state after state transition
                 // super.tryAcquirePermission() doesn't work right that's why the code is copied
@@ -749,6 +763,17 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
                     circuitBreakerMetrics.onCallNotPermitted();
                 }
                 return callPermitted;
+            }
+            if (openedAt != null && waitDurationInMillis >= 0 && now.isBefore(openedAt)) {
+                // The clock was set back past the start of a wait given as a duration. Without this the wait would
+                // grow by the length of the step; with it the wait restarts at this call, so it never ends later than
+                // waitDurationInMillis from now. Only a reading before openedAt can move the end earlier, and
+                // openedAt plus the wait fitted in an Instant, so for a wait of zero or more this addition cannot
+                // overflow; a negative wait keeps its end, as before. A wait given as an instant
+                // (transitionToOpenStateUntil) ends at that instant on call-driven checks, as asked.
+                Instant latestRetryAfter = now.plusMillis(waitDurationInMillis);
+                retryAfterWaitDuration.accumulateAndGet(latestRetryAfter,
+                    (current, latest) -> latest.isBefore(current) ? latest : current);
             }
             circuitBreakerMetrics.onCallNotPermitted();
             return false;
