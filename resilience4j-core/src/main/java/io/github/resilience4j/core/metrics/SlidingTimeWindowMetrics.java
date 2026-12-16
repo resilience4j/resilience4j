@@ -114,6 +114,15 @@ public class SlidingTimeWindowMetrics implements Metrics {
         if (differenceInSeconds == 0) {
             return latestPartialAggregation;
         }
+        if (differenceInSeconds < 0) {
+            // The clock was set back. A backward step counts as zero elapsed time: move every bucket's epoch second
+            // back by the same amount and keep its calls, so the window goes on covering the last
+            // timeWindowSizeInSeconds. A forward step still counts as elapsed time, as before.
+            for (PartialAggregation partialAggregation : partialAggregations) {
+                partialAggregation.shiftEpochSecond(differenceInSeconds);
+            }
+            return latestPartialAggregation;
+        }
         long secondsToMoveTheWindow = Math.min(differenceInSeconds, timeWindowSizeInSeconds);
         PartialAggregation currentPartialAggregation;
         do {

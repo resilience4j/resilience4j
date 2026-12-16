@@ -20,8 +20,10 @@ package io.github.resilience4j.circuitbreaker.internal;
 
 import com.statemachinesystems.mockclock.MockClock;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig.SlidingWindowSynchronizationStrategy;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -99,5 +101,34 @@ class CircuitBreakerMetricsTest {
         assertThat(circuitBreakerMetrics.getFailureRate()).isEqualTo(30);
 
 
+    }
+
+    @Test
+    void timeBasedCircuitBreakerOpensAfterTheClockStepsBack() {
+        MockClock clock = MockClock.at(2019, 1, 1, 12, 0, 0, ZoneId.of("UTC"));
+        CircuitBreaker circuitBreaker = CircuitBreaker.of("test", CircuitBreakerConfig.custom()
+            .clock(clock)
+            .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.TIME_BASED)
+            .slidingWindowSize(10)
+            .build());
+        for (int i = 0; i < 2000; i++) {
+            circuitBreaker.onSuccess(5, TimeUnit.MILLISECONDS);
+            clock.advanceByMillis(10);
+        }
+        assertThat(circuitBreaker.getMetrics().getNumberOfBufferedCalls()).isEqualTo(900);
+
+        clock.advanceByHours(-1);
+
+        assertThat(circuitBreaker.getMetrics().getNumberOfBufferedCalls()).isEqualTo(900);
+        assertThat(circuitBreaker.getMetrics().getFailureRate()).isZero();
+        int failedCalls = 0;
+        while (failedCalls < 1000 && circuitBreaker.tryAcquirePermission()) {
+            circuitBreaker.onError(5, TimeUnit.MILLISECONDS, new RuntimeException("down"));
+            failedCalls++;
+            clock.advanceByMillis(10);
+        }
+
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        assertThat(failedCalls).isEqualTo(500);
     }
 }
