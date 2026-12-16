@@ -34,10 +34,13 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -366,6 +369,168 @@ class CircuitBreakerStateMachineTest {
             CircuitBreaker.State.HALF_OPEN); // Should create a CircuitBreakerOnStateTransitionEvent (9)
         // Metrics are reset
         assertCircuitBreakerMetricsEqualTo(-1f, 0, 0, 0, 0L);
+    }
+
+    @Test
+    void shouldWaitAtMostTheWaitDurationWhenTheClockStepsBackInOpenState() {
+        circuitBreaker.transitionToOpenState();
+        assertThat(circuitBreaker.tryAcquirePermission()).isFalse();
+
+        mockClock.advanceByHours(-1);
+
+        // The wait of 5 seconds restarts at the new time instead of lasting the hour of the step.
+        assertThat(circuitBreaker.tryAcquirePermission()).isFalse();
+        mockClock.advanceByMillis(4999);
+        assertThat(circuitBreaker.tryAcquirePermission()).isFalse();
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        mockClock.advanceByMillis(2);
+        assertThat(circuitBreaker.tryAcquirePermission()).isTrue();
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.HALF_OPEN);
+    }
+
+    @Test
+    void shouldWaitAtMostTheIntervalFunctionsWaitWhenTheClockStepsBackInOpenState() {
+        CircuitBreaker intervalCircuitBreaker = new CircuitBreakerStateMachine("interval", custom()
+            .waitIntervalFunctionInOpenState(IntervalFunction.ofExponentialBackoff(Duration.ofSeconds(7), 2))
+            .clock(mockClock)
+            .build());
+        intervalCircuitBreaker.transitionToOpenState();
+
+        mockClock.advanceByHours(-1);
+
+        // The first attempt's wait of 7 seconds restarts at the new time instead of lasting the hour of the step.
+        assertThat(intervalCircuitBreaker.tryAcquirePermission()).isFalse();
+        mockClock.advanceByMillis(6999);
+        assertThat(intervalCircuitBreaker.tryAcquirePermission()).isFalse();
+        mockClock.advanceByMillis(2);
+        assertThat(intervalCircuitBreaker.tryAcquirePermission()).isTrue();
+        assertThat(intervalCircuitBreaker.getState()).isEqualTo(CircuitBreaker.State.HALF_OPEN);
+    }
+
+    @Test
+    void shouldWaitUntilTheRequestedInstantWhenTheClockStepsBackInOpenState() {
+        Instant waitUntil = mockClock.instant().plus(Duration.ofMinutes(10));
+        circuitBreaker.transitionToOpenStateUntil(waitUntil);
+        mockClock.advanceBy(Duration.ofMinutes(-5));
+
+        // A wait given as an instant ends at that instant on the breaker's clock, as before.
+        assertThat(circuitBreaker.tryAcquirePermission()).isFalse();
+        mockClock.advanceBy(Duration.ofMinutes(10).plusSeconds(1));
+        assertThat(circuitBreaker.tryAcquirePermission()).isFalse();
+        mockClock.advanceBy(Duration.ofMinutes(5).minusSeconds(1));
+        assertThat(mockClock.instant()).isEqualTo(waitUntil);
+        assertThat(circuitBreaker.tryAcquirePermission()).isFalse();
+        mockClock.advanceByMillis(1);
+        assertThat(circuitBreaker.tryAcquirePermission()).isTrue();
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.HALF_OPEN);
+    }
+
+    @Test
+    void shouldNotEndAWaitGivenAsAnInstantEarlyWhenTheClockHasNotStepped() {
+        Instant waitUntil = mockClock.instant().plusSeconds(10).plusNanos(500_000);
+        circuitBreaker.transitionToOpenStateUntil(waitUntil);
+
+        assertThat(circuitBreaker.tryAcquirePermission()).isFalse();
+        mockClock.advanceBy(Duration.ofSeconds(10).plusNanos(300_000));
+        assertThat(circuitBreaker.tryAcquirePermission()).isFalse();
+        mockClock.advanceBy(Duration.ofNanos(300_000));
+        assertThat(circuitBreaker.tryAcquirePermission()).isTrue();
+    }
+
+    @Test
+    void shouldNotLetAClockReadingFromBeforeAnotherThreadsStepBackEndTheWait() throws Exception {
+        Instant opening = Instant.parse("2019-01-01T12:00:00Z");
+        SettableClock clock = new SettableClock(opening);
+        CircuitBreaker stepCircuitBreaker = new CircuitBreakerStateMachine("step", custom()
+            .waitDurationInOpenState(Duration.ofSeconds(5))
+            .clock(clock)
+            .build());
+        stepCircuitBreaker.transitionToOpenState();
+
+        // The first thread reads the clock 1 second back and is held before it can use the reading.
+        clock.set(opening.minusSeconds(1));
+        CountDownLatch read = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        clock.holdNextReading(read, release);
+        CompletableFuture<Boolean> first = CompletableFuture.supplyAsync(stepCircuitBreaker::tryAcquirePermission);
+        try {
+            assertThat(read.await(10, TimeUnit.SECONDS)).isTrue();
+
+            // Meanwhile the clock steps back an hour and a second thread moves the end of the wait earlier.
+            clock.set(opening.minus(Duration.ofHours(1)));
+            assertThat(stepCircuitBreaker.tryAcquirePermission()).isFalse();
+        } finally {
+            release.countDown();
+        }
+
+        // The first reading was before the end it was read against, so that call is refused too.
+        assertThat(first.get(10, TimeUnit.SECONDS)).isFalse();
+        assertThat(stepCircuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+    }
+
+    @Test
+    void shouldKeepTheEarlierEndOfTheWaitWhenAStaleReadingIsUsedAfterAnotherThreadsStepBack() throws Exception {
+        Instant opening = Instant.parse("2019-01-01T12:00:00Z");
+        SettableClock clock = new SettableClock(opening);
+        CircuitBreaker stepCircuitBreaker = new CircuitBreakerStateMachine("step", custom()
+            .waitDurationInOpenState(Duration.ofSeconds(5))
+            .clock(clock)
+            .build());
+        stepCircuitBreaker.transitionToOpenState();
+
+        // The first thread reads the clock 1 second back and is held before it can use the reading.
+        clock.set(opening.minusSeconds(1));
+        CountDownLatch read = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        clock.holdNextReading(read, release);
+        CompletableFuture<Boolean> first = CompletableFuture.supplyAsync(stepCircuitBreaker::tryAcquirePermission);
+        try {
+            assertThat(read.await(10, TimeUnit.SECONDS)).isTrue();
+
+            // Meanwhile the clock steps back an hour and a second thread moves the end of the wait to 11:00:05.
+            clock.set(opening.minus(Duration.ofHours(1)));
+            assertThat(stepCircuitBreaker.tryAcquirePermission()).isFalse();
+        } finally {
+            release.countDown();
+        }
+        // The first thread, released, offers the later end 12:00:04 from its reading of 11:59:59.
+        assertThat(first.get(10, TimeUnit.SECONDS)).isFalse();
+
+        // The earlier end, 11:00:05, is the one kept.
+        clock.set(opening.minus(Duration.ofHours(1)).plusMillis(5001));
+        assertThat(stepCircuitBreaker.tryAcquirePermission()).isTrue();
+        assertThat(stepCircuitBreaker.getState()).isEqualTo(CircuitBreaker.State.HALF_OPEN);
+    }
+
+    @Test
+    void shouldRefuseWithoutOverflowWhenTheWaitEndsNearTheLastInstant() {
+        SettableClock clock = new SettableClock(Instant.MAX.minusSeconds(6));
+        CircuitBreaker edgeCircuitBreaker = new CircuitBreakerStateMachine("edge", custom()
+            .waitDurationInOpenState(Duration.ofSeconds(5))
+            .clock(clock)
+            .build());
+        edgeCircuitBreaker.transitionToOpenState();
+
+        clock.set(Instant.MAX.minusSeconds(4));
+
+        assertThat(edgeCircuitBreaker.tryAcquirePermission()).isFalse();
+        assertThat(edgeCircuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+    }
+
+    @Test
+    void shouldRefuseWithoutUnderflowWhenANegativeWaitEndsAtTheFirstInstant() {
+        SettableClock clock = new SettableClock(Instant.MIN.plusMillis(1));
+        CircuitBreaker edgeCircuitBreaker = new CircuitBreakerStateMachine("negative", custom()
+            .clock(clock)
+            .build());
+        edgeCircuitBreaker.transitionToOpenStateFor(Duration.ofMillis(-1));
+
+        clock.set(Instant.MIN);
+
+        // The wait ends at Instant.MIN; a reading equal to the end is refused, as before, with no DateTimeException.
+        assertThat(edgeCircuitBreaker.tryAcquirePermission()).isFalse();
+        assertThat(edgeCircuitBreaker.tryAcquirePermission()).isFalse();
+        assertThat(edgeCircuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
     }
 
     @Test
@@ -1012,6 +1177,58 @@ class CircuitBreakerStateMachineTest {
 
     private void assertThatMetricsAreReset() {
         assertCircuitBreakerMetricsEqualTo(-1f, 0, 0, 0, 0L);
+    }
+
+    /**
+     * A clock set by the test, which can hold one reading: it takes the time, then waits before returning it.
+     */
+    private static final class SettableClock extends Clock {
+
+        private volatile Instant instant;
+        private volatile CountDownLatch read;
+        private volatile CountDownLatch release;
+
+        SettableClock(Instant instant) {
+            this.instant = instant;
+        }
+
+        void set(Instant instant) {
+            this.instant = instant;
+        }
+
+        void holdNextReading(CountDownLatch read, CountDownLatch release) {
+            this.release = release;
+            this.read = read;
+        }
+
+        @Override
+        public Instant instant() {
+            Instant reading = instant;
+            CountDownLatch held = read;
+            if (held != null) {
+                read = null;
+                held.countDown();
+                try {
+                    if (!release.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("the held clock reading was never released");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }
+            return reading;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneId.of("UTC");
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            throw new UnsupportedOperationException();
+        }
     }
 
 }
