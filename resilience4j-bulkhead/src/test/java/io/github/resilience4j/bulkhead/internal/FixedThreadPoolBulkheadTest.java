@@ -21,6 +21,7 @@ package io.github.resilience4j.bulkhead.internal;
 
 import io.github.resilience4j.bulkhead.ThreadPoolBulkhead;
 import io.github.resilience4j.bulkhead.ThreadPoolBulkheadConfig;
+import io.github.resilience4j.core.ContextPropagator;
 import io.github.resilience4j.core.registry.EntryAddedEvent;
 import io.github.resilience4j.core.registry.EntryRemovedEvent;
 import io.github.resilience4j.core.registry.EntryReplacedEvent;
@@ -37,9 +38,13 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static org.awaitility.Awaitility.await;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -85,6 +90,79 @@ class FixedThreadPoolBulkheadTest {
 
         await().atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
             assertThat(reference).hasValue("ValueShouldCrossThreadBoundary"));
+    }
+
+    @Test
+    void supplierThreadLocalContextPropagatorToFallback() {
+        TestThreadLocalContextHolder.put("ValueShouldCrossThreadBoundary");
+        CountDownLatch fallbackAttached = new CountDownLatch(1);
+        AtomicReference<Thread> fallbackThread = new AtomicReference<>();
+
+        CompletableFuture<Object> future = fixedThreadPoolBulkhead
+            .submit(() -> {
+                fallbackAttached.await();
+                throw new IllegalStateException();
+            })
+            .exceptionally(throwable -> {
+                fallbackThread.set(Thread.currentThread());
+                return TestThreadLocalContextHolder.get().orElse(null);
+            });
+        fallbackAttached.countDown();
+
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
+            assertThat(future).isCompletedWithValue("ValueShouldCrossThreadBoundary"));
+        assertThatPoolThreadContextIsCleared(fallbackThread.get());
+    }
+
+    @Test
+    void runnableThreadLocalContextPropagatorToFallback() {
+        TestThreadLocalContextHolder.put("ValueShouldCrossThreadBoundary");
+        CountDownLatch fallbackAttached = new CountDownLatch(1);
+        AtomicReference<Thread> fallbackThread = new AtomicReference<>();
+        AtomicReference<String> reference = new AtomicReference<>();
+
+        fixedThreadPoolBulkhead
+            .submit((Runnable) () -> {
+                try {
+                    fallbackAttached.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new IllegalStateException();
+            })
+            .exceptionally(throwable -> {
+                fallbackThread.set(Thread.currentThread());
+                reference.set((String) TestThreadLocalContextHolder.get().orElse(null));
+                return null;
+            });
+        fallbackAttached.countDown();
+
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
+            assertThat(reference).hasValue("ValueShouldCrossThreadBoundary"));
+        assertThatPoolThreadContextIsCleared(fallbackThread.get());
+    }
+
+    @Test
+    void failingContextPropagatorCompletesExceptionally() {
+        ThreadPoolBulkheadConfig config = ThreadPoolBulkheadConfig.custom()
+            .contextPropagator(new ContextPropagator.EmptyContextPropagator<Object>() {
+                @Override
+                public Consumer<Optional<Object>> copy() {
+                    return value -> {
+                        throw new IllegalStateException();
+                    };
+                }
+            })
+            .build();
+        FixedThreadPoolBulkhead failingBulkhead = new FixedThreadPoolBulkhead("failingPropagator", config);
+
+        CompletableFuture<Object> future = failingBulkhead.submit(() -> "Hello world");
+
+        assertThat(future)
+            .failsWithin(5, TimeUnit.SECONDS)
+            .withThrowableOfType(ExecutionException.class)
+            .havingCause()
+            .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
@@ -134,6 +212,21 @@ class FixedThreadPoolBulkheadTest {
         AssertionsForClassTypes.assertThat(inMemoryThreadPoolBulkheadRegistry.getConfiguration("testNotFound")).isEmpty();
         inMemoryThreadPoolBulkheadRegistry.addConfiguration("testConfig", defaultConfig);
         AssertionsForClassTypes.assertThat(inMemoryThreadPoolBulkheadRegistry.getConfiguration("testConfig")).isNotNull();
+    }
+
+    private void assertThatPoolThreadContextIsCleared(Thread poolThread) {
+        TestThreadLocalContextHolder.clear();
+        AtomicReference<Thread> probeThread = new AtomicReference<>();
+
+        CompletableFuture<Object> future = fixedThreadPoolBulkhead
+            .submit(() -> {
+                probeThread.set(Thread.currentThread());
+                return TestThreadLocalContextHolder.get().orElse(null);
+            });
+
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
+            assertThat(future).isCompletedWithValue(null));
+        assertThat(probeThread).hasValue(poolThread);
     }
 
     private RegistryEventConsumer<ThreadPoolBulkhead> getNoOpsRegistryEventConsumer() {

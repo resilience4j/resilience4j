@@ -21,6 +21,7 @@ package io.github.resilience4j.decorators;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.bulkhead.ThreadPoolBulkhead;
+import io.github.resilience4j.bulkhead.ThreadPoolBulkheadConfig;
 import io.github.resilience4j.cache.Cache;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -46,10 +47,13 @@ import org.slf4j.MDC;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -192,6 +196,60 @@ class DecoratorsTest {
         CircuitBreaker.Metrics metrics = circuitBreaker.getMetrics();
         assertThat(metrics.getNumberOfBufferedCalls()).isOne();
         assertThat(metrics.getNumberOfFailedCalls()).isOne();
+    }
+
+    @Test
+    void shouldPropagateContextToFallback() {
+        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of("helloBackend", ThreadPoolBulkheadConfig.custom()
+            .contextPropagator(new TestThreadLocalContextPropagatorWithHolder<>())
+            .build());
+        TestThreadLocalContextHolder.put("ValueShouldCrossThreadBoundary");
+        CountDownLatch fallbackAttached = new CountDownLatch(1);
+
+        CompletionStage<Object> completionStage = Decorators
+            .ofCallable(() -> {
+                fallbackAttached.await();
+                throw new HelloWorldException();
+            })
+            .withThreadPoolBulkhead(bulkhead)
+            .withCircuitBreaker(CircuitBreaker.ofDefaults("helloBackend"))
+            .withFallback(throwable -> TestThreadLocalContextHolder.get().orElse(null))
+            .get();
+        fallbackAttached.countDown();
+
+        await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
+            assertThat(completionStage.toCompletableFuture()).isCompletedWithValue("ValueShouldCrossThreadBoundary"));
+    }
+
+    @Test
+    void shouldPropagateContextToRetries() {
+        TestThreadLocalContextPropagatorWithHolder<String> propagator = new TestThreadLocalContextPropagatorWithHolder<>();
+        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of("helloBackend", ThreadPoolBulkheadConfig.custom()
+            .contextPropagator(propagator)
+            .build());
+        ContextAwareScheduledThreadPoolExecutor scheduledThreadPool = ContextAwareScheduledThreadPoolExecutor
+            .newScheduledThreadPool()
+            .corePoolSize(1)
+            .contextPropagators(propagator)
+            .build();
+        TestThreadLocalContextHolder.put("ValueShouldCrossThreadBoundary");
+        CountDownLatch retryAttached = new CountDownLatch(1);
+        List<Object> attemptContexts = new CopyOnWriteArrayList<>();
+
+        Decorators
+            .ofCallable(() -> {
+                retryAttached.await();
+                attemptContexts.add(TestThreadLocalContextHolder.get().orElse(null));
+                throw new HelloWorldException();
+            })
+            .withThreadPoolBulkhead(bulkhead)
+            .withRetry(Retry.ofDefaults("id"), scheduledThreadPool)
+            .get();
+        retryAttached.countDown();
+
+        await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
+            assertThat(attemptContexts).containsExactly("ValueShouldCrossThreadBoundary",
+                "ValueShouldCrossThreadBoundary", "ValueShouldCrossThreadBoundary"));
     }
 
     @Test
