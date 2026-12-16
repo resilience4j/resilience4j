@@ -320,4 +320,68 @@ class SlidingTimeWindowMetricsTest {
         assertThat(result.getNumberOfFailedCalls()).isZero();
         assertThat(result.getTotalDuration()).hasMillis(100);
     }
+
+    @Test
+    void shouldKeepTheCallsInTheWindowWhenTheClockStepsBack() {
+        MockClock clock = MockClock.at(2019, 8, 4, 12, 0, 0, ZoneId.of("UTC"));
+        SlidingTimeWindowMetrics metrics = new SlidingTimeWindowMetrics(10, clock);
+        recordCalls(metrics, clock, 2000);
+        assertWindow(metrics, 900, 225);
+
+        clock.advanceByHours(-1);
+
+        assertWindow(metrics, 900, 225);
+        assertWindow(metrics, 900, 225);
+        // From the new time on, each second that passes expires the oldest second of calls.
+        for (int calls = 800; calls >= 0; calls -= 100) {
+            clock.advanceBySeconds(1);
+            assertWindow(metrics, calls, calls / 4);
+        }
+    }
+
+    @Test
+    void shouldKeepCountingCallsWhenTheClockStepsBackAcrossASecondBoundary() {
+        MockClock clock = MockClock.at(2019, 8, 4, 12, 0, 0, ZoneId.of("UTC"));
+        SlidingTimeWindowMetrics metrics = new SlidingTimeWindowMetrics(10, clock);
+        recordCalls(metrics, clock, 2000);
+        assertWindow(metrics, 900, 225);
+
+        clock.advanceByMillis(-300);
+        assertWindow(metrics, 900, 225);
+        recordCalls(metrics, clock, 2000);
+
+        // The last 9.7 seconds of calls: 970 calls, 242 of them failed.
+        assertWindow(metrics, 970, 242);
+    }
+
+    @Test
+    void shouldCountAForwardStepAsElapsedTimeAfterTheClockStepsBack() {
+        MockClock clock = MockClock.at(2019, 8, 4, 12, 0, 0, ZoneId.of("UTC"));
+        SlidingTimeWindowMetrics metrics = new SlidingTimeWindowMetrics(10, clock);
+        recordCalls(metrics, clock, 2000);
+        assertWindow(metrics, 900, 225);
+        clock.advanceByHours(-1);
+        assertWindow(metrics, 900, 225);
+
+        // A forward step counts as elapsed time, so restoring the clock empties the window.
+        clock.advanceByHours(1);
+        assertWindow(metrics, 0, 0);
+
+        recordCalls(metrics, clock, 2000);
+        assertWindow(metrics, 900, 225);
+    }
+
+    /** Records calls at 100 a second, one in four failing. */
+    private static void recordCalls(Metrics metrics, MockClock clock, int calls) {
+        for (int i = 0; i < calls; i++) {
+            metrics.record(1, TimeUnit.MILLISECONDS, i % 4 == 0 ? Metrics.Outcome.ERROR : Metrics.Outcome.SUCCESS);
+            clock.advanceByMillis(10);
+        }
+    }
+
+    private static void assertWindow(Metrics metrics, int calls, int failedCalls) {
+        Snapshot snapshot = metrics.getSnapshot();
+        assertThat(snapshot.getTotalNumberOfCalls()).isEqualTo(calls);
+        assertThat(snapshot.getNumberOfFailedCalls()).isEqualTo(failedCalls);
+    }
 }

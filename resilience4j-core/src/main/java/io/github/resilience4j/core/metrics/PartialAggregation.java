@@ -35,6 +35,10 @@ public class PartialAggregation extends AbstractAggregation {
         this.numberOfCalls = 0;
     }
 
+    void shiftEpochSecond(long seconds) {
+        this.epochSecond += seconds;
+    }
+
     public long getEpochSecond() {
         return epochSecond;
     }
