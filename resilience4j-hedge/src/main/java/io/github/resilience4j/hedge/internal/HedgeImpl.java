@@ -46,6 +46,7 @@ public class HedgeImpl implements Hedge {
     private final HedgeDurationSupplier durationSupplier;
     private final HedgeMetrics metrics;
     private final ContextAwareScheduledThreadPoolExecutor configuredHedgeExecutor;
+    private final boolean learnsFromPrimaries;
 
     public HedgeImpl(String name, HedgeConfig hedgeConfig) {
         this(name, hedgeConfig, emptyMap());
@@ -58,6 +59,8 @@ public class HedgeImpl implements Hedge {
         this.hedgeConfig = hedgeConfig;
         this.eventProcessor = new HedgeEventProcessor();
         this.durationSupplier = HedgeDurationSupplier.fromConfig(hedgeConfig);
+        this.learnsFromPrimaries =
+            hedgeConfig.getDurationSupplier() != HedgeConfig.HedgeDurationSupplierType.PRECONFIGURED;
         this.metrics = new HedgeMetrics();
         this.configuredHedgeExecutor =
             ContextAwareScheduledThreadPoolExecutor
@@ -103,7 +106,8 @@ public class HedgeImpl implements Hedge {
     private <T, F extends CompletionStage<T>> Supplier<CompletionStage<T>> decorateCaller(Supplier<F> primarySupplier, Supplier<F> hedgedSupplier) {
         return () -> {
             long start = System.nanoTime();
-            CompletableFuture<HedgeResult<T>> supplied = primarySupplier.get().toCompletableFuture()
+            CompletableFuture<T> primary = primarySupplier.get().toCompletableFuture();
+            CompletableFuture<HedgeResult<T>> supplied = primary
                 .handle((t, throwable) -> HedgeResult.of(t, true, Optional.ofNullable(throwable)));
             CompletableFuture<T> timedCompletable = new CompletableFuture<>();
             CompletableFuture<HedgeResult<T>> hedged = timedCompletable
@@ -125,6 +129,9 @@ public class HedgeImpl implements Hedge {
                         }
                     } else {
                         supplied.cancel(false);
+                        if (learnsFromPrimaries) {
+                            recordLosingPrimary(primary, start);
+                        }
                         if (t.throwable.isPresent()) {
                             onSecondaryFailure(Duration.ofNanos(duration), t.throwable.get());
                             throw (RuntimeException) t.throwable.get();
@@ -135,6 +142,27 @@ public class HedgeImpl implements Hedge {
                     return t.value;
                 });
         };
+    }
+
+    /**
+     * The primary lost the race, so it is slower than the hedge delay. Its time goes into the duration supplier too:
+     * an average of only the primaries that beat the hedge reads low, and the delay then falls further. The time is
+     * taken when the primary finishes, or now if it already has. No event is published and no counter moves, since
+     * the race is already decided; a cancelled primary records nothing.
+     */
+    private <T> void recordLosingPrimary(CompletableFuture<T> primary, long start) {
+        primary.whenComplete((value, throwable) -> {
+            Duration duration = Duration.ofNanos(System.nanoTime() - start);
+            if (throwable == null) {
+                durationSupplier.accept(HedgeEvent.Type.PRIMARY_SUCCESS, duration);
+            } else if (!(unwrap(throwable) instanceof CancellationException)) {
+                durationSupplier.accept(HedgeEvent.Type.PRIMARY_FAILURE, duration);
+            }
+        });
+    }
+
+    private static Throwable unwrap(Throwable throwable) {
+        return throwable instanceof CompletionException && throwable.getCause() != null ? throwable.getCause() : throwable;
     }
 
     @Override
