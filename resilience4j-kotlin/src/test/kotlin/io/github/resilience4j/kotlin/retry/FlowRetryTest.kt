@@ -20,6 +20,7 @@ package io.github.resilience4j.kotlin.retry
 
 import io.github.resilience4j.kotlin.CoroutineHelloWorldService
 import io.github.resilience4j.retry.Retry
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -59,6 +60,32 @@ class FlowRetryTest {
             assertThat(metrics.numberOfFailedCallsWithRetryAttempt).isZero()
             // Then the helloWorldService should be invoked 1 time
             assertThat(helloWorldService.invocationCounter).isEqualTo(3)
+        }
+    }
+
+    @Test
+    fun `should record successful call when collector stops early`() {
+        runBlocking {
+            val retry = Retry.ofDefaults("testName")
+            val metrics = retry.metrics
+            val helloWorldService = CoroutineHelloWorldService()
+
+            //When
+            val result = flow {
+                repeat(3) {
+                    emit(helloWorldService.returnHelloWorld() + it)
+                }
+            }
+                .retry(retry)
+                .first()
+
+            //Then
+            assertThat(result).isEqualTo("Hello world0")
+            assertThat(metrics.numberOfSuccessfulCallsWithoutRetryAttempt).isEqualTo(1)
+            assertThat(metrics.numberOfSuccessfulCallsWithRetryAttempt).isZero()
+            assertThat(metrics.numberOfFailedCallsWithoutRetryAttempt).isZero()
+            assertThat(metrics.numberOfFailedCallsWithRetryAttempt).isZero()
+            assertThat(helloWorldService.invocationCounter).isEqualTo(1)
         }
     }
 
