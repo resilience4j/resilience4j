@@ -18,22 +18,26 @@
  */
 package io.github.resilience4j.kotlin.retry
 
+import io.github.resilience4j.kotlin.isCancellation
 import io.github.resilience4j.retry.Retry
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.coroutines.coroutineContext
 
 
 fun <T> Flow<T>.retry(retry: Retry): Flow<T> = flow {
 
     val retryContext = retry.asyncContext<T>()
+    // Set when the collector stops the flow early, e.g. with first() or take()
+    var stoppedByCollector = false
 
-    emitAll(this@retry.onEach {
+    this@retry.onEach {
         val delayMs = retryContext.onResult(it)
         if (delayMs >= 0) {
             delay(delayMs)
@@ -56,9 +60,16 @@ fun <T> Flow<T>.retry(retry: Retry): Flow<T> = flow {
         shouldRetry
 
     }.onCompletion { e ->
-        if (e == null)
+        if (e == null || (stoppedByCollector && !isCancellation(coroutineContext)))
             retryContext.onComplete()
-    })
+    }.collect { value ->
+        try {
+            emit(value)
+        } catch (e: CancellationException) {
+            stoppedByCollector = true
+            throw e
+        }
+    }
 
 }
 
