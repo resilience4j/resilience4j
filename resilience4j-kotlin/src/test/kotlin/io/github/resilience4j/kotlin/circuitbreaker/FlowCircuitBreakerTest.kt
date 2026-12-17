@@ -24,6 +24,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import org.assertj.core.api.Assertions
 import org.assertj.core.api.Assertions.assertThat
@@ -58,6 +59,61 @@ class FlowCircuitBreakerTest {
             assertThat(metrics.numberOfBufferedCalls).isEqualTo(1)
             assertThat(metrics.numberOfFailedCalls).isZero()
             assertThat(metrics.numberOfSuccessfulCalls).isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `should record successful call when collector stops early`() {
+        runBlocking {
+            val circuitBreaker = CircuitBreaker.ofDefaults("testName")
+            val metrics = circuitBreaker.metrics
+
+            //When
+            val first = flow {
+                repeat(3) {
+                    emit(it)
+                }
+            }
+                .circuitBreaker(circuitBreaker)
+                .first()
+            val taken = flow {
+                repeat(3) {
+                    emit(it)
+                }
+            }
+                .circuitBreaker(circuitBreaker)
+                .take(2)
+                .toList()
+
+            //Then
+            assertThat(first).isZero()
+            assertThat(taken).containsExactly(0, 1)
+            assertThat(metrics.numberOfBufferedCalls).isEqualTo(2)
+            assertThat(metrics.numberOfFailedCalls).isZero()
+            assertThat(metrics.numberOfSuccessfulCalls).isEqualTo(2)
+        }
+    }
+
+    @Test
+    fun `should close from half open when calls are collected with first`() {
+        runBlocking {
+            val circuitBreaker = CircuitBreaker.of("testName") {
+                CircuitBreakerConfig {
+                    permittedNumberOfCallsInHalfOpenState(2)
+                }
+            }
+            circuitBreaker.transitionToOpenState()
+            circuitBreaker.transitionToHalfOpenState()
+
+            //When
+            repeat(2) {
+                flow { emit(it) }
+                    .circuitBreaker(circuitBreaker)
+                    .first()
+            }
+
+            //Then
+            assertThat(circuitBreaker.state).isEqualTo(CircuitBreaker.State.CLOSED)
         }
     }
 
