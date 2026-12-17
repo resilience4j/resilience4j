@@ -23,11 +23,11 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker
 import io.github.resilience4j.kotlin.isCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import java.util.*
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -43,7 +43,8 @@ import kotlin.coroutines.coroutineContext
  * ```
  *
  * Coroutine cancellation (_normal_ and _exceptional_) do not record any events on the circuit breaker
- * and the acquired permission is released.
+ * and the acquired permission is released. A collector that stops the flow early without an error,
+ * e.g. with `first()` or `take()`, records a successful call.
  *
  */
 fun <T> Flow<T>.circuitBreaker(circuitBreaker: CircuitBreaker): Flow<T> =
@@ -51,18 +52,27 @@ fun <T> Flow<T>.circuitBreaker(circuitBreaker: CircuitBreaker): Flow<T> =
         circuitBreaker.acquirePermission()
 
         val start = System.nanoTime()
+        // Set when the collector stops the flow early, e.g. with first() or take()
+        var stoppedByCollector = false
         val source = this@circuitBreaker.onCompletion { e ->
             when {
+                e == null || (stoppedByCollector && !isCancellation(coroutineContext)) -> circuitBreaker
+                    .onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS)
+
                 isCancellation(coroutineContext, e) -> circuitBreaker
                     .releasePermission()
-
-                e == null -> circuitBreaker
-                    .onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS)
 
                 else -> circuitBreaker
                     .onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, e)
             }
         }
 
-        emitAll(source)
+        source.collect { value ->
+            try {
+                emit(value)
+            } catch (e: CancellationException) {
+                stoppedByCollector = true
+                throw e
+            }
+        }
     }
