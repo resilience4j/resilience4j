@@ -59,6 +59,23 @@ class RetryConfigBuilderTest {
     }
 
     @Test
+    void negativeWaitIntervalSmallerThanOneMillisecondShouldFail() {
+        assertThatThrownBy(() -> RetryConfig.custom().waitDuration(Duration.ofNanos(-1)))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("waitDuration must be a non-negative value");
+    }
+
+    @Test
+    void waitIntervalExceedingMillisecondLongLimitShouldFail() {
+        Duration duration = Duration.ofSeconds(Long.MAX_VALUE, 999_999_999);
+
+        assertThatThrownBy(() -> RetryConfig.custom().waitDuration(duration))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("waitDuration must fit in a long number of milliseconds")
+            .hasCauseInstanceOf(ArithmeticException.class);
+    }
+
+    @Test
     void waitIntervalOfTenMillisShouldSucceed() {
         RetryConfig config = RetryConfig.custom().waitDuration(Duration.ofMillis(10)).build();
         assertThat(config).isNotNull();
