@@ -321,6 +321,68 @@ class CircuitBreakerConfigTest {
     }
 
     @Test
+    void shouldRejectLockFreeTimeBasedWithSize1WhenSizeIsSetBeforeTypeAndStrategy() {
+        Builder builder = custom()
+            .slidingWindowSize(1)
+            .slidingWindowType(SlidingWindowType.TIME_BASED)
+            .slidingWindowSynchronizationStrategy(SlidingWindowSynchronizationStrategy.LOCK_FREE);
+
+        assertThatThrownBy(builder::build)
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("For TIME_BASED with LOCK_FREE strategy, slidingWindowSize must be at least 2");
+    }
+
+    @Test
+    void shouldRejectLockFreeTimeBasedWithSize1WhenSizeIsSetAfterTypeAndStrategy() {
+        Builder builder = custom()
+            .slidingWindowType(SlidingWindowType.TIME_BASED)
+            .slidingWindowSynchronizationStrategy(SlidingWindowSynchronizationStrategy.LOCK_FREE)
+            .slidingWindowSize(1);
+
+        assertThatThrownBy(builder::build)
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("For TIME_BASED with LOCK_FREE strategy, slidingWindowSize must be at least 2");
+    }
+
+    @Test
+    void shouldRejectLockFreeTimeBasedWithSize1WhenBaseConfigIsExtended() {
+        CircuitBreakerConfig baseConfig = custom()
+            .slidingWindow(2, 2, SlidingWindowType.TIME_BASED, SlidingWindowSynchronizationStrategy.LOCK_FREE)
+            .build();
+        Builder builder = from(baseConfig).slidingWindowSize(1);
+
+        assertThatThrownBy(builder::build)
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("For TIME_BASED with LOCK_FREE strategy, slidingWindowSize must be at least 2");
+    }
+
+    @Test
+    void shouldAllowLockFreeTimeBasedWithSize2WhenSetBySetters() {
+        CircuitBreakerConfig circuitBreakerConfig = custom()
+            .slidingWindowType(SlidingWindowType.TIME_BASED)
+            .slidingWindowSynchronizationStrategy(SlidingWindowSynchronizationStrategy.LOCK_FREE)
+            .slidingWindowSize(2)
+            .build();
+
+        then(circuitBreakerConfig.getSlidingWindowSize()).isEqualTo(2);
+        then(circuitBreakerConfig.getSlidingWindowType()).isEqualTo(SlidingWindowType.TIME_BASED);
+        then(circuitBreakerConfig.getSlidingWindowSynchronizationStrategy())
+            .isEqualTo(SlidingWindowSynchronizationStrategy.LOCK_FREE);
+    }
+
+    @Test
+    void shouldReportConflictingWaitConfigurationBeforeLockFreeTimeBasedWindowSize() {
+        Builder builder = custom()
+            .waitDurationInOpenState(Duration.ofMillis(3333))
+            .waitIntervalFunctionInOpenState(IntervalFunction.of(Duration.ofMillis(1234)))
+            .slidingWindowType(SlidingWindowType.TIME_BASED)
+            .slidingWindowSynchronizationStrategy(SlidingWindowSynchronizationStrategy.LOCK_FREE)
+            .slidingWindowSize(1);
+
+        assertThatThrownBy(builder::build).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void maxWaitDurationInHalfOpenStateEqualZeroShouldPass() {
         CircuitBreakerConfig circuitBreakerConfig = custom().maxWaitDurationInHalfOpenState(Duration.ZERO).build();
         then(circuitBreakerConfig.getMaxWaitDurationInHalfOpenState().getSeconds()).isZero();
