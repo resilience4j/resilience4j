@@ -700,7 +700,9 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         OpenState(final int attempts, final Duration waitDuration, CircuitBreakerMetrics circuitBreakerMetrics) {
-            this(attempts, waitDuration.toMillis(), circuitBreakerMetrics);
+            // TimeUnit.convert saturates: a wait too long for a long of milliseconds (about 292
+            // million years, as Duration.ofSeconds(Long.MAX_VALUE)) becomes Long.MAX_VALUE.
+            this(attempts, TimeUnit.MILLISECONDS.convert(waitDuration), circuitBreakerMetrics);
         }
 
         OpenState(final int attempts, final long waitDurationInMillis, CircuitBreakerMetrics circuitBreakerMetrics) {
@@ -709,8 +711,8 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         OpenState(final int attempts, final Instant waitUntil, CircuitBreakerMetrics circuitBreakerMetrics) {
-            this(attempts, Duration.between(clock.instant(), waitUntil).toMillis(), waitUntil,
-                circuitBreakerMetrics);
+            this(attempts, TimeUnit.MILLISECONDS.convert(Duration.between(clock.instant(), waitUntil)),
+                waitUntil, circuitBreakerMetrics);
         }
 
         OpenState(final int attempts, final long waitDurationInMillis, final Instant retryAfterWaitDuration,
