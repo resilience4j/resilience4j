@@ -662,9 +662,7 @@ public class CircuitBreakerConfig implements Serializable {
                 this.minimumNumberOfCalls = minimumNumberOfCalls;
             }
 
-            if(slidingWindowType == SlidingWindowType.TIME_BASED && slidingWindowSynchronizationStrategy == SlidingWindowSynchronizationStrategy.LOCK_FREE && slidingWindowSize < 2) {
-                throw new IllegalArgumentException("For TIME_BASED with LOCK_FREE strategy, slidingWindowSize must be at least 2");
-            }
+            validateLockFreeTimeBasedSlidingWindowSize(slidingWindowSize, slidingWindowType, slidingWindowSynchronizationStrategy);
 
             this.slidingWindowSize = slidingWindowSize;
             this.slidingWindowType = slidingWindowType;
@@ -992,10 +990,14 @@ public class CircuitBreakerConfig implements Serializable {
          *
          * @return the CircuitBreakerConfig
          * @throws IllegalStateException when the parameter is invalid
+         * @throws IllegalArgumentException if {@code slidingWindowType == TIME_BASED
+         *                                  && slidingWindowSynchronizationStrategy == LOCK_FREE
+         *                                  && slidingWindowSize < 2}
          */
         public CircuitBreakerConfig build() {
             CircuitBreakerConfig config = new CircuitBreakerConfig();
             config.waitIntervalFunctionInOpenState = validateWaitIntervalFunctionInOpenState();
+            validateLockFreeTimeBasedSlidingWindowSize(slidingWindowSize, slidingWindowType, slidingWindowSynchronizationStrategy);
             config.transitionOnResult = transitionOnResult;
             config.slidingWindowType = slidingWindowType;
             config.slidingWindowSynchronizationStrategy = slidingWindowSynchronizationStrategy;
@@ -1047,6 +1049,18 @@ public class CircuitBreakerConfig implements Serializable {
                     "and waitDurationInOpenState are not used together.");
             }
             return waitIntervalFunctionInOpenState;
+        }
+
+        private static void validateLockFreeTimeBasedSlidingWindowSize(
+                int slidingWindowSize,
+                SlidingWindowType slidingWindowType,
+                SlidingWindowSynchronizationStrategy slidingWindowSynchronizationStrategy
+        ) {
+            if (slidingWindowType == SlidingWindowType.TIME_BASED
+                    && slidingWindowSynchronizationStrategy == SlidingWindowSynchronizationStrategy.LOCK_FREE
+                    && slidingWindowSize < 2) {
+                throw new IllegalArgumentException("For TIME_BASED with LOCK_FREE strategy, slidingWindowSize must be at least 2");
+            }
         }
     }
 }
