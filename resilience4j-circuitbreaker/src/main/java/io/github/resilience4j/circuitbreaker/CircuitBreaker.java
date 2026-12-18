@@ -67,8 +67,10 @@ public interface CircuitBreaker {
         return () -> {
             circuitBreaker.acquirePermission();
             final long start = circuitBreaker.getCurrentTimestamp();
+            boolean callReturned = false;
             try {
                 T result = supplier.get();
+                callReturned = true;
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onResult(duration, circuitBreaker.getTimestampUnit(), result);
                 return result;
@@ -77,6 +79,12 @@ public interface CircuitBreaker {
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
+            } catch (Throwable throwable) {
+                if (!callReturned) {
+                    // A java.lang.Error thrown by the call is not recorded, but its permission must be released
+                    circuitBreaker.releasePermission();
+                }
+                throw throwable;
             }
         };
     }
@@ -110,6 +118,9 @@ public interface CircuitBreaker {
                             if (throwable instanceof Exception) {
                                 circuitBreaker
                                     .onError(duration, circuitBreaker.getTimestampUnit(), throwable);
+                            } else {
+                                // A java.lang.Error is not recorded, but the acquired permission must be released
+                                circuitBreaker.releasePermission();
                             }
                             promise.completeExceptionally(throwable);
                         } else {
@@ -121,6 +132,10 @@ public interface CircuitBreaker {
                     long duration = circuitBreaker.getCurrentTimestamp() - start;
                     circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                     promise.completeExceptionally(exception);
+                } catch (Throwable throwable) {
+                    // A java.lang.Error is not recorded, but the acquired permission must be released
+                    circuitBreaker.releasePermission();
+                    throw throwable;
                 }
             }
 
@@ -139,8 +154,10 @@ public interface CircuitBreaker {
         return () -> {
             circuitBreaker.acquirePermission();
             final long start = circuitBreaker.getCurrentTimestamp();
+            boolean callReturned = false;
             try {
                 runnable.run();
+                callReturned = true;
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onSuccess(duration, circuitBreaker.getTimestampUnit());
             } catch (Exception exception) {
@@ -148,6 +165,12 @@ public interface CircuitBreaker {
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
+            } catch (Throwable throwable) {
+                if (!callReturned) {
+                    // A java.lang.Error thrown by the call is not recorded, but its permission must be released
+                    circuitBreaker.releasePermission();
+                }
+                throw throwable;
             }
         };
     }
@@ -164,8 +187,10 @@ public interface CircuitBreaker {
         return () -> {
             circuitBreaker.acquirePermission();
             final long start = circuitBreaker.getCurrentTimestamp();
+            boolean callReturned = false;
             try {
                 T result = callable.call();
+                callReturned = true;
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onResult(duration, circuitBreaker.getTimestampUnit(), result);
                 return result;
@@ -174,6 +199,12 @@ public interface CircuitBreaker {
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
+            } catch (Throwable throwable) {
+                if (!callReturned) {
+                    // A java.lang.Error thrown by the call is not recorded, but its permission must be released
+                    circuitBreaker.releasePermission();
+                }
+                throw throwable;
             }
         };
     }
@@ -190,8 +221,10 @@ public interface CircuitBreaker {
         return () -> {
             circuitBreaker.acquirePermission();
             final long start = circuitBreaker.getCurrentTimestamp();
+            boolean callReturned = false;
             try {
                 T result = supplier.get();
+                callReturned = true;
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onResult(duration, circuitBreaker.getTimestampUnit(), result);
                 return result;
@@ -200,6 +233,12 @@ public interface CircuitBreaker {
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
+            } catch (Throwable throwable) {
+                if (!callReturned) {
+                    // A java.lang.Error thrown by the call is not recorded, but its permission must be released
+                    circuitBreaker.releasePermission();
+                }
+                throw throwable;
             }
         };
     }
@@ -216,8 +255,10 @@ public interface CircuitBreaker {
         return (t) -> {
             circuitBreaker.acquirePermission();
             final long start = circuitBreaker.getCurrentTimestamp();
+            boolean callReturned = false;
             try {
                 consumer.accept(t);
+                callReturned = true;
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onSuccess(duration, circuitBreaker.getTimestampUnit());
             } catch (Exception exception) {
@@ -225,6 +266,12 @@ public interface CircuitBreaker {
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
+            } catch (Throwable throwable) {
+                if (!callReturned) {
+                    // A java.lang.Error thrown by the call is not recorded, but its permission must be released
+                    circuitBreaker.releasePermission();
+                }
+                throw throwable;
             }
         };
     }
@@ -241,8 +288,10 @@ public interface CircuitBreaker {
         return (t) -> {
             circuitBreaker.acquirePermission();
             final long start = circuitBreaker.getCurrentTimestamp();
+            boolean callReturned = false;
             try {
                 consumer.accept(t);
+                callReturned = true;
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onSuccess(duration, circuitBreaker.getTimestampUnit());
             } catch (Exception exception) {
@@ -250,6 +299,12 @@ public interface CircuitBreaker {
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
+            } catch (Throwable throwable) {
+                if (!callReturned) {
+                    // A java.lang.Error thrown by the call is not recorded, but its permission must be released
+                    circuitBreaker.releasePermission();
+                }
+                throw throwable;
             }
         };
     }
@@ -265,8 +320,10 @@ public interface CircuitBreaker {
         return () -> {
             circuitBreaker.acquirePermission();
             final long start = circuitBreaker.getCurrentTimestamp();
+            boolean callReturned = false;
             try {
                 runnable.run();
+                callReturned = true;
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onSuccess(duration, circuitBreaker.getTimestampUnit());
             } catch (Exception exception) {
@@ -274,6 +331,12 @@ public interface CircuitBreaker {
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
+            } catch (Throwable throwable) {
+                if (!callReturned) {
+                    // A java.lang.Error thrown by the call is not recorded, but its permission must be released
+                    circuitBreaker.releasePermission();
+                }
+                throw throwable;
             }
         };
     }
@@ -292,8 +355,10 @@ public interface CircuitBreaker {
         return (T t) -> {
             circuitBreaker.acquirePermission();
             final long start = circuitBreaker.getCurrentTimestamp();
+            boolean callReturned = false;
             try {
                 R returnValue = function.apply(t);
+                callReturned = true;
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onResult(duration, circuitBreaker.getTimestampUnit(), returnValue);
                 return returnValue;
@@ -302,6 +367,12 @@ public interface CircuitBreaker {
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
+            } catch (Throwable throwable) {
+                if (!callReturned) {
+                    // A java.lang.Error thrown by the call is not recorded, but its permission must be released
+                    circuitBreaker.releasePermission();
+                }
+                throw throwable;
             }
         };
     }
@@ -319,8 +390,10 @@ public interface CircuitBreaker {
         return (T t) -> {
             circuitBreaker.acquirePermission();
             final long start = circuitBreaker.getCurrentTimestamp();
+            boolean callReturned = false;
             try {
                 R result = function.apply(t);
+                callReturned = true;
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onResult(duration, circuitBreaker.getTimestampUnit(), result);
                 return result;
@@ -329,6 +402,12 @@ public interface CircuitBreaker {
                 long duration = circuitBreaker.getCurrentTimestamp() - start;
                 circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), exception);
                 throw exception;
+            } catch (Throwable throwable) {
+                if (!callReturned) {
+                    // A java.lang.Error thrown by the call is not recorded, but its permission must be released
+                    circuitBreaker.releasePermission();
+                }
+                throw throwable;
             }
         };
     }
@@ -425,6 +504,10 @@ public interface CircuitBreaker {
                     long duration = circuitBreaker.getCurrentTimestamp() - start;
                     circuitBreaker.onError(duration, circuitBreaker.getTimestampUnit(), e);
                     throw e;
+                } catch (Throwable throwable) {
+                    // A java.lang.Error is not recorded, but the acquired permission must be released
+                    circuitBreaker.releasePermission();
+                    throw throwable;
                 }
             }
         };
@@ -1092,6 +1175,10 @@ public interface CircuitBreaker {
                 onceToCircuitbreaker.applyOnce(
                     cb -> cb.onError(cb.getCurrentTimestamp() - start, cb.getTimestampUnit(), e));
                 throw e;
+            } catch (Throwable throwable) {
+                // A java.lang.Error is not recorded, but the acquired permission must be released
+                onceToCircuitbreaker.applyOnce(CircuitBreaker::releasePermission);
+                throw throwable;
             }
         }
 
@@ -1112,6 +1199,10 @@ public interface CircuitBreaker {
                 onceToCircuitbreaker.applyOnce(
                     cb -> cb.onError(cb.getCurrentTimestamp() - start, cb.getTimestampUnit(), e));
                 throw e;
+            } catch (Throwable throwable) {
+                // A java.lang.Error is not recorded, but the acquired permission must be released
+                onceToCircuitbreaker.applyOnce(CircuitBreaker::releasePermission);
+                throw throwable;
             }
         }
     }
