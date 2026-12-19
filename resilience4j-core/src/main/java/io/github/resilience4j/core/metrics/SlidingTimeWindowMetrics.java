@@ -21,7 +21,6 @@ package io.github.resilience4j.core.metrics;
 
 import java.time.Clock;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * A {@link Metrics} implementation is backed by a sliding time window that aggregates only the
@@ -52,8 +51,6 @@ public class SlidingTimeWindowMetrics implements Metrics {
     private final Clock clock;
     int headIndex;
 
-    private final ReentrantLock lock = new ReentrantLock();
-
     /**
      * Creates a new {@link SlidingTimeWindowMetrics} with the given clock and window of time.
      *
@@ -74,28 +71,16 @@ public class SlidingTimeWindowMetrics implements Metrics {
     }
 
     @Override
-    public Snapshot record(long duration, TimeUnit durationUnit, Outcome outcome) {
-        lock.lock();
-
-        try {
-            totalAggregation.record(duration, durationUnit, outcome);
-            moveWindowToCurrentEpochSecond(getLatestPartialAggregation())
-                    .record(duration, durationUnit, outcome);
-            return new SnapshotImpl(totalAggregation);
-        } finally {
-            lock.unlock();
-        }
+    public synchronized Snapshot record(long duration, TimeUnit durationUnit, Outcome outcome) {
+        totalAggregation.record(duration, durationUnit, outcome);
+        moveWindowToCurrentEpochSecond(getLatestPartialAggregation())
+            .record(duration, durationUnit, outcome);
+        return new SnapshotImpl(totalAggregation);
     }
 
-    public Snapshot getSnapshot() {
-        lock.lock();
-
-        try {
-            moveWindowToCurrentEpochSecond(getLatestPartialAggregation());
-            return new SnapshotImpl(totalAggregation);
-        } finally {
-            lock.unlock();
-        }
+    public synchronized Snapshot getSnapshot() {
+        moveWindowToCurrentEpochSecond(getLatestPartialAggregation());
+        return new SnapshotImpl(totalAggregation);
     }
 
     /**

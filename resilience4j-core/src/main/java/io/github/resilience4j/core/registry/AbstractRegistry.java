@@ -75,7 +75,6 @@ public class AbstractRegistry<E, C> implements Registry<E, C> {
 
     public AbstractRegistry(C defaultConfig, List<RegistryEventConsumer<E>> registryEventConsumers,
         Map<String, String> tags) {
-        // FutureHashMap pattern for virtual thread optimization - avoids blocking inside map operations
         this.configurations = new ConcurrentHashMap<>();
         this.entryMap = new InMemoryRegistryStore<E>();
         this.eventProcessor = new RegistryEventProcessor(
@@ -87,7 +86,6 @@ public class AbstractRegistry<E, C> implements Registry<E, C> {
 
     public AbstractRegistry(C defaultConfig, List<RegistryEventConsumer<E>> registryEventConsumers,
                             Map<String, String> tags, RegistryStore<E> registryStore) {
-        // FutureHashMap pattern for virtual thread optimization - avoids blocking inside map operations
         this.configurations = new ConcurrentHashMap<>();
         this.entryMap = Objects.requireNonNull(registryStore, REGISTRY_STORE_MUST_NOT_BE_NULL);
         this.eventProcessor = new RegistryEventProcessor(

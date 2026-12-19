@@ -202,7 +202,7 @@ class InMemoryRegistryStoreTest {
                     throw new RuntimeException("Simulated failure in computeIfAbsent");
                 });
             } catch (RuntimeException expected) {
-                // Expected - computeIfAbsent propagates the exception to the winner thread
+                // Expected - computeIfAbsent propagates the exception of the mapping function
             }
         });
 
@@ -221,9 +221,10 @@ class InMemoryRegistryStoreTest {
         computeFuture.get(5, TimeUnit.SECONDS);
         putFuture.get(5, TimeUnit.SECONDS);
 
-        // putIfAbsent should return null (not throw CompletionException)
-        // because the concurrent computeIfAbsent failed
+        // putIfAbsent should return null because the concurrent computeIfAbsent failed,
+        // and the value it put must be stored
         assertThat(putResult.get()).isNull();
+        assertThat(inMemoryRegistryStore.find("key1")).contains("put-value");
     }
 
     @Test

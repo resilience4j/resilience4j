@@ -39,7 +39,7 @@ public final class SchedulerFactory {
     private ScheduledExecutorService scheduler;
     /** remembers whether the cached scheduler was created for virtual threads */
     private boolean virtual;
-    /** ReentrantLock to protect the scheduler state - virtual thread compatible */
+    /** Protects the scheduler state when the thread type changes at runtime. */
     private final ReentrantLock lock = new ReentrantLock();
 
     private SchedulerFactory() { }

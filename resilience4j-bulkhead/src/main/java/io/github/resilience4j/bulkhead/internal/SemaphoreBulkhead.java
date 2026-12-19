@@ -41,7 +41,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 import static java.util.Collections.emptyMap;
@@ -63,7 +62,7 @@ public class SemaphoreBulkhead implements Bulkhead {
         new ConcurrentLinkedQueue<>();
     private final AtomicInteger grantsInProgress = new AtomicInteger();
 
-    private final ReentrantLock lock = new ReentrantLock();
+    private final Object configChangesLock = new Object();
     private final Map<String, String> tags;
     @SuppressWarnings("squid:S3077")
     // this object is immutable and we replace ref entirely during config change.
@@ -134,9 +133,7 @@ public class SemaphoreBulkhead implements Bulkhead {
      */
     @Override
     public void changeConfig(final BulkheadConfig newConfig) {
-        lock.lock();
-
-        try {
+        synchronized (configChangesLock) {
             int delta = newConfig.getMaxConcurrentCalls() - config.getMaxConcurrentCalls();
             if (delta < 0) {
                 semaphore.acquireUninterruptibly(-delta);
@@ -144,8 +141,6 @@ public class SemaphoreBulkhead implements Bulkhead {
                 semaphore.release(delta);
             }
             config = newConfig;
-        } finally {
-            lock.unlock();
         }
         grantPendingPermissions();
     }
