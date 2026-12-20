@@ -640,9 +640,11 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         public void handlePossibleTransition(CircuitBreakerConfig.TransitionCheckResult result) {
             if (result.isTransitionToOpen() && isClosed.compareAndSet(true, false)) {
                 if (result.getWaitDuration() != null) {
-                    transitionToOpenStateFor(result.getWaitDuration());
+                    openIfStillCurrent(
+                        () -> new OpenState(attempts(), result.getWaitDuration(), circuitBreakerMetrics));
                 } else if (result.getWaitUntil() != null) {
-                    transitionToOpenStateUntil(result.getWaitUntil());
+                    openIfStillCurrent(
+                        () -> new OpenState(attempts(), result.getWaitUntil(), circuitBreakerMetrics));
                 } else {
                     throw new IllegalArgumentException("Transition check resulted in open request but now wait " +
                         "attribute was set? This should never happen");
@@ -663,7 +665,27 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         private void checkIfThresholdsExceeded(Result result) {
             if (Result.hasExceededThresholds(result) && isClosed.compareAndSet(true, false)) {
                 publishCircuitThresholdsExceededEvent(result, circuitBreakerMetrics);
-                transitionToOpenState();
+                openIfStillCurrent(() -> new OpenState(attempts() + 1, circuitBreakerMetrics));
+            }
+        }
+
+        /**
+         * Opens the CircuitBreaker, but only while this state is still the current one. Another
+         * thread, or a consumer of the thresholds exceeded event, may have replaced it since the
+         * decision to open, for example with FORCED_OPEN, and that newer state stays.
+         *
+         * @param openStateSupplier builds the OPEN state
+         */
+        private void openIfStillCurrent(Supplier<OpenState> openStateSupplier) {
+            if (stateReference.get() != this) {
+                return;
+            }
+            OpenState openState = openStateSupplier.get();
+            if (stateReference.compareAndSet(this, openState)) {
+                publishStateTransitionEvent(StateTransition.CLOSED_TO_OPEN);
+            } else {
+                // never installed, so its automatic transition must not run
+                openState.cancelAutomaticTransitionToHalfOpen();
             }
         }
 
