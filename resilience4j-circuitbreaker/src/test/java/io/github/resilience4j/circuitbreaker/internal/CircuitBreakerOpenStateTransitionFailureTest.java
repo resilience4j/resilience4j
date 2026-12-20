@@ -75,12 +75,13 @@ class CircuitBreakerOpenStateTransitionFailureTest {
         willThrow(new RejectedExecutionException("scheduler is shut down"))
             .given(scheduler).schedule(any(Runnable.class), anyLong(), any(TimeUnit.class));
 
-        // every call re-attempts the transition and reports its failure, none of them overflows the stack
+        // The HalfOpenState is installed before its timeout task is scheduled, so the scheduler
+        // failure is reported after the transition and the breaker is left in HALF_OPEN.
         assertThatThrownBy(() -> circuitBreaker.tryAcquirePermission())
             .isInstanceOf(RejectedExecutionException.class);
-        assertThatThrownBy(() -> circuitBreaker.tryAcquirePermission())
-            .isInstanceOf(RejectedExecutionException.class);
-        assertThat(circuitBreaker.getState()).isEqualTo(OPEN);
+        assertThat(circuitBreaker.getState()).isEqualTo(HALF_OPEN);
+        // later calls are handled by the HalfOpenState, none of them overflows the stack
+        assertThat(circuitBreaker.tryAcquirePermission()).isTrue();
     }
 
     @Test
