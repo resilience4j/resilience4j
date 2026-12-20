@@ -39,7 +39,6 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -67,7 +66,6 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
     private final SchedulerFactory schedulerFactory;
     private final Function<Clock, Long> currentTimestampFunction;
     private final TimeUnit timestampUnit;
-    private final ReentrantLock lock = new ReentrantLock();
 
     /**
      * Creates a circuitBreaker.
@@ -89,7 +87,7 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         this.timestampUnit = circuitBreakerConfig.getTimestampUnit();
         this.stateReference = new AtomicReference<>(
                 getCircuitBreakerStateObjectFromState(circuitBreakerConfig.getInitialState()));
-
+        this.stateReference.get().postTransitionHook();
     }
 
     /**
@@ -316,24 +314,70 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
 
     @Override
     public void reset() {
-        CircuitBreakerState previousState = stateReference
-            .getAndUpdate(currentState -> new ClosedState());
-        if (previousState.getState() != CLOSED) {
-            publishStateTransitionEvent(
-                StateTransition.transitionBetween(getName(), previousState.getState(), CLOSED));
+        CircuitBreakerState installedState = new ClosedState();
+        CircuitBreakerState previousState = stateReference.getAndSet(installedState);
+        try {
+            previousState.preTransitionHook();
+            if (previousState.getState() != CLOSED) {
+                publishStateTransitionEvent(
+                    StateTransition.transitionBetween(getName(), previousState.getState(), CLOSED));
+            }
+        } finally {
+            installedState.postTransitionHook();
         }
         publishResetEvent();
     }
 
     private void stateTransition(State newState,
         UnaryOperator<CircuitBreakerState> newStateGenerator) {
-        CircuitBreakerState previousState = stateReference.getAndUpdate(currentState -> {
-            StateTransition.transitionBetween(getName(), currentState.getState(), newState);
-            currentState.preTransitionHook();
-            return newStateGenerator.apply(currentState);
-        });
-        publishStateTransitionEvent(
-            StateTransition.transitionBetween(getName(), previousState.getState(), newState));
+        CircuitBreakerState previousState;
+        CircuitBreakerState installedState;
+        do {
+            previousState = stateReference.get();
+            StateTransition.transitionBetween(getName(), previousState.getState(), newState);
+            installedState = newStateGenerator.apply(previousState);
+        } while (!stateReference.compareAndSet(previousState, installedState));
+        completeTransition(previousState, installedState, newState);
+    }
+
+    /**
+     * Moves the CircuitBreaker from {@code expectedState} to the state built by the generator, but
+     * only while {@code expectedState} is still the current state. OPEN and HALF_OPEN use it for
+     * the transitions they start themselves (their wait is over, their timer fired, the half-open
+     * calls decided), so a state that has been replaced in the meantime cannot move the
+     * CircuitBreaker. Nothing is retried: a state is installed once, so a failed compareAndSet
+     * means it was replaced, and the state built for it is dropped before it has a timer.
+     *
+     * @return true if the transition happened
+     */
+    private boolean stateTransitionFrom(CircuitBreakerState expectedState, State newState,
+        UnaryOperator<CircuitBreakerState> newStateGenerator) {
+        if (stateReference.get() != expectedState) {
+            return false;
+        }
+        StateTransition.transitionBetween(getName(), expectedState.getState(), newState);
+        CircuitBreakerState installedState = newStateGenerator.apply(expectedState);
+        if (!stateReference.compareAndSet(expectedState, installedState)) {
+            return false;
+        }
+        completeTransition(expectedState, installedState, newState);
+        return true;
+    }
+
+    /**
+     * Runs once {@code installedState} has replaced {@code previousState}: cancels the previous
+     * state's timer, publishes the transition, then arms the new state's timer. The timer is armed
+     * last so that a timer that fires at once cannot publish its own transition before this one.
+     */
+    private void completeTransition(CircuitBreakerState previousState,
+        CircuitBreakerState installedState, State newState) {
+        try {
+            previousState.preTransitionHook();
+            publishStateTransitionEvent(
+                StateTransition.transitionBetween(getName(), previousState.getState(), newState));
+        } finally {
+            installedState.postTransitionHook();
+        }
     }
 
     @Override
@@ -510,9 +554,18 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         /**
-         * This method is invoked before transit to other CircuitBreakerState.
+         * This method is invoked once another CircuitBreakerState has replaced this one.
          */
         default void preTransitionHook() {
+            // noOp
+        }
+
+        /**
+         * This method is invoked once this CircuitBreakerState has been installed. A state starts
+         * its automatic transition here rather than in its constructor, so a state that is built
+         * but never installed has no timer, and a timer never runs before its state is installed.
+         */
+        default void postTransitionHook() {
             // noOp
         }
     }
@@ -687,12 +740,12 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
     private class OpenState implements CircuitBreakerState {
 
         private final int attempts;
+        private final long waitDurationInMillis;
         private final Instant retryAfterWaitDuration;
         private final CircuitBreakerMetrics circuitBreakerMetrics;
-        private final AtomicBoolean isOpen;
 
         @Nullable
-        private final ScheduledFuture<?> transitionToHalfOpenFuture;
+        private volatile ScheduledFuture<?> transitionToHalfOpenFuture;
 
         OpenState(final int attempts, CircuitBreakerMetrics circuitBreakerMetrics) {
             this(attempts, circuitBreakerConfig.getWaitIntervalFunctionInOpenState().apply(attempts),
@@ -716,17 +769,34 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         OpenState(final int attempts, final long waitDurationInMillis, final Instant retryAfterWaitDuration,
                   CircuitBreakerMetrics circuitBreakerMetrics) {
             this.attempts = attempts;
+            this.waitDurationInMillis = waitDurationInMillis;
             this.retryAfterWaitDuration = retryAfterWaitDuration;
             this.circuitBreakerMetrics = circuitBreakerMetrics;
+        }
 
-            if (circuitBreakerConfig.isAutomaticTransitionFromOpenToHalfOpenEnabled()) {
-                ScheduledExecutorService scheduledExecutorService = schedulerFactory.getScheduler();
-                transitionToHalfOpenFuture = scheduledExecutorService
-                    .schedule(this::toHalfOpenState, waitDurationInMillis, TimeUnit.MILLISECONDS);
-            } else {
-                transitionToHalfOpenFuture = null;
+        /**
+         * Schedules the automatic transition to HALF_OPEN, if enabled. If the scheduler refuses
+         * the task (it has been shut down), the refusal is logged and the CircuitBreaker relies on
+         * the next call after the wait duration to move to HALF_OPEN, as it does without automatic
+         * transition. The caller that opened the CircuitBreaker does not get the refusal.
+         */
+        @Override
+        public void postTransitionHook() {
+            if (!circuitBreakerConfig.isAutomaticTransitionFromOpenToHalfOpenEnabled()) {
+                return;
             }
-            isOpen = new AtomicBoolean(true);
+            try {
+                transitionToHalfOpenFuture = schedulerFactory.getScheduler()
+                    .schedule(this::toHalfOpenState, waitDurationInMillis, TimeUnit.MILLISECONDS);
+            } catch (RejectedExecutionException e) {
+                LOG.warn("CircuitBreaker '{}' could not schedule its automatic transition from OPEN"
+                    + " to HALF_OPEN; the first call after the wait duration will make it", name, e);
+                return;
+            }
+            if (stateReference.get() != this) {
+                // replaced before the future was stored, so preTransitionHook could not cancel it
+                cancelAutomaticTransitionToHalfOpen();
+            }
         }
 
         /**
@@ -741,14 +811,10 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
             // Thread-safe
             if (clock.instant().isAfter(retryAfterWaitDuration)) {
                 toHalfOpenState();
-                // Check if the call is allowed to run in HALF_OPEN state after state transition
-                // super.tryAcquirePermission() doesn't work right that's why the code is copied
-                boolean callPermitted = stateReference.get().tryAcquirePermission();
-                if (!callPermitted) {
-                    publishCallNotPermittedEvent();
-                    circuitBreakerMetrics.onCallNotPermitted();
-                }
-                return callPermitted;
+                // This state is no longer installed: either it moved to HALF_OPEN just now, or
+                // another state replaced it. The current state decides and counts a refusal; the
+                // caller publishes the event, so neither is done here a second time.
+                return stateReference.get().tryAcquirePermission();
             }
             circuitBreakerMetrics.onCallNotPermitted();
             return false;
@@ -818,20 +884,13 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         private void toHalfOpenState() {
-            lock.lock();
-
-            try {
-                if (isOpen.compareAndSet(true, false)) {
-                    transitionToHalfOpenState();
-                }
-            } finally {
-                lock.unlock();
-            }
+            stateTransitionFrom(this, HALF_OPEN, currentState -> new HalfOpenState(attempts));
         }
 
         private void cancelAutomaticTransitionToHalfOpen() {
-            if (transitionToHalfOpenFuture != null) {
-                transitionToHalfOpenFuture.cancel(false);
+            ScheduledFuture<?> future = transitionToHalfOpenFuture;
+            if (future != null) {
+                future.cancel(false);
             }
         }
 
@@ -1082,8 +1141,17 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         private final AtomicBoolean isHalfOpen;
         private final int attempts;
         private final CircuitBreakerMetrics circuitBreakerMetrics;
+        private final long maxWaitDurationInMillis;
         @Nullable
-        private final ScheduledFuture<?> transitionToFuture;
+        private final CircuitBreaker.State transitionState;
+        @Nullable
+        private volatile ScheduledFuture<?> transitionToFuture;
+        /**
+         * Set only when the scheduler refused the max wait timer: the instant after which the next
+         * permission request ends the HALF_OPEN state instead of the timer.
+         */
+        @Nullable
+        private volatile Instant maxWaitDeadlineWithoutTimer;
 
         HalfOpenState(int attempts) {
             int permittedNumberOfCallsInHalfOpenState = circuitBreakerConfig
@@ -1093,15 +1161,34 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
             this.permittedNumberOfCalls = new AtomicInteger(permittedNumberOfCallsInHalfOpenState);
             this.isHalfOpen = new AtomicBoolean(true);
             this.attempts = attempts;
+            this.maxWaitDurationInMillis = circuitBreakerConfig.getMaxWaitDurationInHalfOpenState().toMillis();
+            this.transitionState = circuitBreakerConfig.getTransitionToStateAfterWaitDuration();
+        }
 
-            final long maxWaitDurationInHalfOpenState = circuitBreakerConfig.getMaxWaitDurationInHalfOpenState().toMillis();
-            final CircuitBreaker.State transitionState = circuitBreakerConfig.getTransitionToStateAfterWaitDuration();
-            if (maxWaitDurationInHalfOpenState >= 1 && transitionState != null) {
-                ScheduledExecutorService scheduledExecutorService = schedulerFactory.getScheduler();
-                transitionToFuture = scheduledExecutorService
-                    .schedule(() -> toState(transitionState), maxWaitDurationInHalfOpenState, TimeUnit.MILLISECONDS);
-            } else {
-                transitionToFuture = null;
+        /**
+         * Schedules the transition after the max wait duration, if configured. If the scheduler
+         * refuses the task (it has been shut down), the refusal is logged and the max wait is
+         * enforced by the first permission request after it instead. The caller does not get the
+         * refusal.
+         */
+        @Override
+        public void postTransitionHook() {
+            final CircuitBreaker.State targetState = transitionState;
+            if (maxWaitDurationInMillis < 1 || targetState == null) {
+                return;
+            }
+            try {
+                transitionToFuture = schedulerFactory.getScheduler()
+                    .schedule(() -> toState(targetState), maxWaitDurationInMillis, TimeUnit.MILLISECONDS);
+            } catch (RejectedExecutionException e) {
+                maxWaitDeadlineWithoutTimer = clock.instant().plus(maxWaitDurationInMillis, MILLIS);
+                LOG.warn("CircuitBreaker '{}' could not schedule its transition after the max wait"
+                    + " duration in HALF_OPEN; the first call after it will make it", name, e);
+                return;
+            }
+            if (stateReference.get() != this) {
+                // replaced before the future was stored, so preTransitionHook could not cancel it
+                cancelAutomaticTransition();
             }
         }
 
@@ -1115,6 +1202,17 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
          */
         @Override
         public boolean tryAcquirePermission() {
+            Instant deadline = maxWaitDeadlineWithoutTimer;
+            CircuitBreaker.State targetState = transitionState;
+            if (deadline != null && targetState != null && clock.instant().isAfter(deadline)) {
+                toState(targetState);
+                CircuitBreakerState currentState = stateReference.get();
+                if (currentState != this) {
+                    // the max wait has ended this state (or another state replaced it)
+                    return currentState.tryAcquirePermission();
+                }
+                // another decision of this state is under way; answer as HALF_OPEN meanwhile
+            }
             if (permittedNumberOfCalls.getAndUpdate(current -> current == 0 ? current : --current)
                 > 0) {
                 return true;
@@ -1137,19 +1235,31 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         private void cancelAutomaticTransition() {
-            if (transitionToFuture != null && !transitionToFuture.isDone()) {
-                transitionToFuture.cancel(true);
+            ScheduledFuture<?> future = transitionToFuture;
+            if (future != null && !future.isDone()) {
+                // false: the timer itself may be the thread making this transition, and its
+                // event consumers must not run interrupted
+                future.cancel(false);
             }
         }
 
         private void toState(State transitionState) {
             if (isHalfOpen.compareAndSet(true, false)) {
                 switch (transitionState) {
-                    case OPEN -> transitionToOpenState();
-                    case CLOSED -> transitionToClosedState();
+                    case OPEN -> toOpenState();
+                    case CLOSED -> toClosedState();
                     default -> throw new IllegalArgumentException("Unsuported transition state: " + transitionState);
                 }
             }
+        }
+
+        private void toOpenState() {
+            stateTransitionFrom(this, OPEN, currentState ->
+                new OpenState(currentState.attempts() + 1, currentState.getMetrics()));
+        }
+
+        private void toClosedState() {
+            stateTransitionFrom(this, CLOSED, currentState -> new ClosedState());
         }
 
         @Override
@@ -1187,10 +1297,10 @@ public final class CircuitBreakerStateMachine implements CircuitBreaker {
          */
         private void checkIfThresholdsExceeded(Result result) {
             if (Result.hasExceededThresholds(result) && isHalfOpen.compareAndSet(true, false)) {
-                transitionToOpenState();
+                toOpenState();
             }
             if (result == BELOW_THRESHOLDS && isHalfOpen.compareAndSet(true, false)) {
-                transitionToClosedState();
+                toClosedState();
             }
         }
 
