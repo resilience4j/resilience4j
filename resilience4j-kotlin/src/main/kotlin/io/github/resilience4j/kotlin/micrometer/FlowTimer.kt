@@ -19,19 +19,24 @@
 package io.github.resilience4j.kotlin.micrometer
 
 import io.github.resilience4j.micrometer.Timer
-import io.github.resilience4j.micrometer.Timer.Context
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
-import kotlinx.coroutines.flow.onStart
+import kotlin.coroutines.cancellation.CancellationException
 
-fun <T> Flow<T>.timer(timer: Timer): Flow<T> {
-    var context: Context? = null
-    return onStart {
-        context = timer.createContext()
-    }.onCompletion { throwable ->
+/**
+ * Times every collection of the flow with its own [Timer.Context].
+ *
+ * A flow that is cancelled, or stopped early by the collector with e.g. `first()` or `take()`,
+ * is timed as successful, the same way the Reactor and RxJava timer operators handle a cancelled subscription.
+ */
+fun <T> Flow<T>.timer(timer: Timer): Flow<T> = flow {
+    val context = timer.createContext()
+    emitAll(this@timer.onCompletion { throwable ->
         when (throwable) {
-            null -> context?.onSuccess()
-            else -> context?.onFailure(throwable)
+            null, is CancellationException -> context.onSuccess()
+            else -> context.onFailure(throwable)
         }
-    }
+    })
 }
