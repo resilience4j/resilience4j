@@ -214,6 +214,52 @@ class DecoratorsTest {
     }
 
     @Test
+    void shouldCancelThreadPoolBulkheadTaskOnTimeoutThroughCircuitBreaker() throws Exception {
+        TimeLimiter timeLimiter = TimeLimiter.of("helloBackendCb", TimeLimiterConfig.custom()
+            .timeoutDuration(Duration.ofMillis(50))
+            .cancelRunningFuture(true)
+            .build());
+        CircuitBreaker circuitBreaker = CircuitBreaker.ofDefaults("helloBackendCb");
+        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of("helloBackendCb", ThreadPoolBulkheadConfig.custom()
+            .coreThreadPoolSize(1)
+            .maxThreadPoolSize(1)
+            .queueCapacity(0)
+            .build());
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        try {
+            CountDownLatch started = new CountDownLatch(1);
+            CountDownLatch interrupted = new CountDownLatch(1);
+            CompletionStage<String> timedOutStage = Decorators
+                .ofCallable(() -> {
+                    started.countDown();
+                    try {
+                        Thread.sleep(10000);
+                        return "late";
+                    } catch (InterruptedException e) {
+                        interrupted.countDown();
+                        Thread.currentThread().interrupt();
+                        throw e;
+                    }
+                })
+                .withThreadPoolBulkhead(bulkhead)
+                .withCircuitBreaker(circuitBreaker)
+                .withTimeLimiter(timeLimiter, scheduler)
+                .get();
+
+            assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> timedOutStage.toCompletableFuture().get())
+                .isInstanceOf(ExecutionException.class)
+                .hasCauseInstanceOf(TimeoutException.class);
+            assertThat(interrupted.await(2, TimeUnit.SECONDS)).isTrue();
+            await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
+                assertThat(bulkhead.getMetrics().getActiveThreadCount()).isZero());
+        } finally {
+            scheduler.shutdownNow();
+            bulkhead.close();
+        }
+    }
+
+    @Test
     void shouldThrowTimeoutExceptionAndPropagateContext() {
         TimeLimiter timeLimiter = TimeLimiter.of("helloBackend", TimeLimiterConfig.custom()
             .timeoutDuration(Duration.ofMillis(100)).build());
