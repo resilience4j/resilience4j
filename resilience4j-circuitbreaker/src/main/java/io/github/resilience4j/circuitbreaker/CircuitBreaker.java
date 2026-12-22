@@ -29,6 +29,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -94,8 +95,22 @@ public interface CircuitBreaker {
         Supplier<CompletionStage<T>> supplier
     ) {
         return () -> {
-
-            final CompletableFuture<T> promise = new CompletableFuture<>();
+            final AtomicReference<CompletionStage<T>> upstreamStage = new AtomicReference<>();
+            final CompletableFuture<T> promise = new CompletableFuture<T>() {
+                @Override
+                public boolean cancel(boolean mayInterruptIfRunning) {
+                    boolean cancelled = super.cancel(mayInterruptIfRunning);
+                    CompletionStage<T> stage = upstreamStage.get();
+                    if (stage != null) {
+                        try {
+                            stage.toCompletableFuture().cancel(mayInterruptIfRunning);
+                        } catch (UnsupportedOperationException ignored) {
+                            // Some custom CompletionStage implementations do not support toCompletableFuture().
+                        }
+                    }
+                    return cancelled;
+                }
+            };
 
             if (!circuitBreaker.tryAcquirePermission()) {
                 promise.completeExceptionally(
@@ -104,7 +119,9 @@ public interface CircuitBreaker {
             } else {
                 final long start = circuitBreaker.getCurrentTimestamp();
                 try {
-                    supplier.get().whenComplete((result, throwable) -> {
+                    CompletionStage<T> stage = supplier.get();
+                    upstreamStage.set(stage);
+                    stage.whenComplete((result, throwable) -> {
                         long duration = circuitBreaker.getCurrentTimestamp() - start;
                         if (throwable != null) {
                             if (throwable instanceof Exception) {
