@@ -21,7 +21,15 @@ import java.lang.annotation.*;
 /**
  * This annotation can be applied to a class or a specific method. Applying it on a class is
  * equivalent to applying it on all its public methods. The annotation enables time limiter for all
- * methods where it is applied. If using Spring,
+ * methods where it is applied.
+ *
+ * <p>With Spring, declare a return type that implements {@link java.util.concurrent.CompletionStage},
+ * such as {@link java.util.concurrent.CompletableFuture}, unless a configured aspect extension
+ * handles the return type (for example, Reactor {@code Mono} or {@code Flux}). A synchronous
+ * return type such as {@code String} or a plain {@link java.util.concurrent.Future} does not
+ * satisfy the default aspect's return type check.
+ *
+ * <p>If using Spring,
  * {@code name} and {@code fallbackMethod} can be resolved using Spring Expression Language (SpEL).
  */
 @Retention(value = RetentionPolicy.RUNTIME)
@@ -30,12 +38,12 @@ import java.lang.annotation.*;
 public @interface TimeLimiter {
 
     /**
-     * Name of the sync timeLimiter.
+     * Name of the time limiter.
      * It can be SpEL expression. If you want to use the first parameter of the method as name, you can
      * express it as {@code #root.args[0]}, {@code #p0} or {@code #a0}. The method name can be accessed via
      * {@code #root.methodName}.  To invoke a method on a Spring bean, pass {@code @yourBean.yourMethod(#a0)}.
      *
-     * @return the name of the sync timeLimiter.
+     * @return the name of the time limiter.
      */
     String name();
 
