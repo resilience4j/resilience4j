@@ -52,10 +52,69 @@ class RetryConfigBuilderTest {
         assertThat(config.getIntervalBiFunction().apply(1, null)).isEqualTo(5L);
     }
 
+    /** -1ns is truncated to 0ms, but must still be rejected. */
     @Test
     void waitIntervalUnderZeroShouldFail() {
+        assertThatThrownBy(() -> RetryConfig.custom().waitDuration(Duration.ofNanos(-1)).build())
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void waitIntervalOfMinusOneMilliShouldFail() {
         assertThatThrownBy(() -> RetryConfig.custom().waitDuration(Duration.ofMillis(-1)).build())
             .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void largestWaitIntervalInMillisShouldSucceed() {
+        RetryConfig config = RetryConfig.custom().waitDuration(Duration.ofMillis(Long.MAX_VALUE)).build();
+        assertThat(config.getIntervalBiFunction().apply(1, null)).isEqualTo(Long.MAX_VALUE);
+    }
+
+    @Test
+    void waitIntervalExceedingMaxMillisShouldFail() {
+        Duration tooLong = Duration.ofMillis(Long.MAX_VALUE).plusMillis(1);
+        assertThatThrownBy(() -> RetryConfig.custom().waitDuration(tooLong).build())
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not exceed");
+    }
+
+    @Test
+    void waitIntervalOneNanoOverMaxShouldFail() {
+        Duration tooLong = Duration.ofMillis(Long.MAX_VALUE).plusNanos(1);
+        assertThatThrownBy(() -> RetryConfig.custom().waitDuration(tooLong))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not exceed");
+    }
+
+    @Test
+    void largestPossibleDurationShouldFail() {
+        Duration largest = Duration.ofSeconds(Long.MAX_VALUE, 999_999_999);
+        assertThatThrownBy(() -> RetryConfig.custom().waitDuration(largest))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not exceed");
+    }
+
+    @Test
+    void smallestPossibleDurationShouldFail() {
+        Duration smallest = Duration.ofSeconds(Long.MIN_VALUE);
+        assertThatThrownBy(() -> RetryConfig.custom().waitDuration(smallest))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not be negative");
+    }
+
+    @Test
+    void negativeWaitIntervalShouldReportRejectedValue() {
+        Duration negative = Duration.ofNanos(-999_999);
+        assertThatThrownBy(() -> RetryConfig.custom().waitDuration(negative))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("waitDuration must not be negative, but was " + negative);
+    }
+
+    @Test
+    void positiveWaitIntervalUnderOneMilliShouldBeZero() {
+        RetryConfig config = RetryConfig.custom().waitDuration(Duration.ofNanos(999_999)).build();
+        assertThat(config.getIntervalBiFunction().apply(1, null)).isZero();
     }
 
     @Test

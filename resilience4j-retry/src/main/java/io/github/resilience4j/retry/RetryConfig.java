@@ -38,6 +38,8 @@ public class RetryConfig implements Serializable {
 
     public static final long DEFAULT_WAIT_DURATION = 500;
     public static final int DEFAULT_MAX_ATTEMPTS = 3;
+    /** Longest wait duration that fits into a {@code long} in milliseconds. */
+    private static final Duration MAX_WAIT_DURATION = Duration.ofMillis(Long.MAX_VALUE);
     private static final IntervalFunction DEFAULT_INTERVAL_FUNCTION = numOfAttempts -> DEFAULT_WAIT_DURATION;
     private static final IntervalBiFunction DEFAULT_INTERVAL_BI_FUNCTION = IntervalBiFunction.ofIntervalFunction(DEFAULT_INTERVAL_FUNCTION);
     private static final Predicate<Throwable> DEFAULT_RECORD_FAILURE_PREDICATE = throwable -> true;
@@ -233,13 +235,25 @@ public class RetryConfig implements Serializable {
             return this;
         }
 
+        /**
+         * Configures a fixed wait duration between retry attempts.
+         * Validated before converting to milliseconds, as that turns -1ns into 0 and can overflow.
+         *
+         * @param waitDuration the wait duration, from zero up to {@link Long#MAX_VALUE} milliseconds
+         * @return the RetryConfig.Builder
+         * @throws IllegalArgumentException if the wait duration is negative or too long
+         */
         public Builder<T> waitDuration(Duration waitDuration) {
-            if (waitDuration.toMillis() >= 0) {
-                this.intervalBiFunction((attempt, either) -> waitDuration.toMillis());
-            } else {
+            if (waitDuration.isNegative()) {
                 throw new IllegalArgumentException(
-                    "waitDuration must be a positive value");
+                    "waitDuration must not be negative, but was " + waitDuration);
             }
+            if (waitDuration.compareTo(MAX_WAIT_DURATION) > 0) {
+                throw new IllegalArgumentException(
+                    "waitDuration must not exceed " + MAX_WAIT_DURATION + ", but was " + waitDuration);
+            }
+            long waitMillis = waitDuration.toMillis();
+            this.intervalBiFunction((attempt, either) -> waitMillis);
             return this;
         }
 
