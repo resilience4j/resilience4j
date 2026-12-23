@@ -83,6 +83,7 @@ public class CommonsConfigurationRetryConfiguration extends CommonRetryConfigura
         if(configuration.containsKey(Constants.BASE_CONFIG)){
             instanceProperties.setBaseConfig(configuration.getString(Constants.BASE_CONFIG));
         }
+
         if(configuration.containsKey(WAIT_DURATION)){
             instanceProperties.setWaitDuration(configuration.getDuration(WAIT_DURATION));
         }
