@@ -51,6 +51,35 @@ class FixedSizeSlidingWindowMetricsTest {
         );
     }
 
+    private static List<Metrics> singleCallSlidingWindow() {
+        return Arrays.asList(
+                new FixedSizeSlidingWindowMetrics(1),
+                new LockFreeFixedSizeSlidingWindowMetrics(1)
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("singleCallSlidingWindow")
+    void singleCallWindowRetainsOnlyLatestRecord(Metrics metrics) {
+        Snapshot snapshot = metrics.record(100, TimeUnit.MILLISECONDS, Metrics.Outcome.ERROR);
+        assertThat(snapshot.getTotalNumberOfCalls()).isOne();
+        assertThat(snapshot.getNumberOfFailedCalls()).isOne();
+        assertThat(snapshot.getTotalDuration()).hasMillis(100);
+
+        snapshot = metrics.record(200, TimeUnit.MILLISECONDS, Metrics.Outcome.SUCCESS);
+        assertThat(snapshot.getTotalNumberOfCalls()).isOne();
+        assertThat(snapshot.getNumberOfSuccessfulCalls()).isOne();
+        assertThat(snapshot.getNumberOfFailedCalls()).isZero();
+        assertThat(snapshot.getTotalDuration()).hasMillis(200);
+
+        snapshot = metrics.record(300, TimeUnit.MILLISECONDS, Metrics.Outcome.SUCCESS);
+        assertThat(snapshot.getTotalNumberOfCalls()).isOne();
+        assertThat(snapshot.getNumberOfSuccessfulCalls()).isOne();
+        assertThat(snapshot.getTotalDuration()).hasMillis(300);
+        assertThat(metrics.getSnapshot().getTotalNumberOfCalls()).isOne();
+        assertThat(metrics.getSnapshot().getTotalDuration()).hasMillis(300);
+    }
+
     @ParameterizedTest
     @MethodSource("defaultSlidingWindow")
     void checkInitialBucketCreation(Metrics metrics) {
