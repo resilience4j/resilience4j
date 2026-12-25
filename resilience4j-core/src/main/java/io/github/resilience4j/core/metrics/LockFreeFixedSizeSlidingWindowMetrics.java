@@ -140,13 +140,17 @@ public class LockFreeFixedSizeSlidingWindowMetrics implements Metrics {
                     //
                     // These operations can fail spuriously, but they are not critical, as the next thread will
                     // complete the job, by moving them.
-                    if (HEAD.weakCompareAndSet(this, head, headNext)) {
+                    //
+                    // For a single-element window, head.next is null, so the head must advance to the newly
+                    // appended node instead of headNext (which would set headRef to null).
+                    Node newHead = (headNext != null) ? headNext : nextNode;
+                    if (HEAD.weakCompareAndSet(this, head, newHead)) {
                         TAIL.weakCompareAndSet(this, tail, nextNode);
                     }
 
                     return new SnapshotImpl(nextNode.stats);
                 }
-            } else if (tailNext.id == head.id) {
+            } else if (tailNext.id == head.id && headNext != null) {
                 if (HEAD.compareAndSet(this, head, headNext)) {
                     TAIL.compareAndSet(this, tail, tailNext);
                 }
