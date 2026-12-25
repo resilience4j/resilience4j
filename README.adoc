@@ -524,7 +524,7 @@ It is based on a semaphore, and unlike Hystrix, does not provide "shadow" thread
 // Create a custom Bulkhead configuration
 BulkheadConfig config = BulkheadConfig.custom()
     .maxConcurrentCalls(150)
-    .maxWaitDuration(100)
+    .maxWaitDuration(Duration.ofMillis(100))
     .build();
 
 Bulkhead bulkhead = Bulkhead.of("backendName", config);
