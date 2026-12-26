@@ -23,6 +23,7 @@ import static org.assertj.core.api.BDDAssertions.then;
 
 import org.junit.jupiter.api.Test;
 
+import io.github.resilience4j.core.ContextPropagator;
 import io.github.resilience4j.hedge.internal.AverageDurationSupplier;
 import io.github.resilience4j.hedge.internal.HedgeDurationSupplier;
 
@@ -56,6 +57,46 @@ class HedgeConfigTest {
 
         then(copiedConfig.getDurationSupplier())
             .isEqualTo(HedgeConfig.HedgeDurationSupplierType.AVERAGE_PLUS);
+    }
+
+    @Test
+    void shouldInitializeContextPropagatorsFromOtherConfig() {
+        ContextPropagator<Object> propagator = ContextPropagator.empty();
+        HedgeConfig config = HedgeConfig.custom()
+            .withContextPropagators(propagator)
+            .build();
+
+        HedgeConfig copiedConfig = HedgeConfig.from(config).build();
+
+        then(copiedConfig.getContextPropagators()).containsExactly(propagator);
+    }
+
+    @Test
+    void shouldInitializeContextPropagatorClassesFromOtherConfig() {
+        HedgeConfig config = HedgeConfig.custom()
+            .withContextPropagators(ContextPropagator.EmptyContextPropagator.class)
+            .build();
+
+        HedgeConfig copiedConfig = HedgeConfig.from(config).build();
+
+        then(copiedConfig.getContextPropagators())
+            .hasSize(1)
+            .allSatisfy(p -> then(p).isInstanceOf(ContextPropagator.EmptyContextPropagator.class));
+    }
+
+    @Test
+    void shouldAllowOverridingContextPropagatorsFromOtherConfig() {
+        ContextPropagator<Object> originalPropagator = ContextPropagator.empty();
+        ContextPropagator<Object> overridePropagator = ContextPropagator.empty();
+        HedgeConfig config = HedgeConfig.custom()
+            .withContextPropagators(originalPropagator)
+            .build();
+
+        HedgeConfig copiedConfig = HedgeConfig.from(config)
+            .withContextPropagators(overridePropagator)
+            .build();
+
+        then(copiedConfig.getContextPropagators()).containsExactly(overridePropagator);
     }
 
     @Test

@@ -151,6 +151,9 @@ public class HedgeConfig implements Serializable {
             this.windowSize = baseConfig.windowSize;
             this.cutoff = baseConfig.cutoff;
             this.concurrentHedges = baseConfig.concurrentHedges;
+            if (baseConfig.contextPropagators != null) {
+                this.contextPropagators = new ArrayList<>(Arrays.asList(baseConfig.contextPropagators));
+            }
         }
 
         public static Builder fromConfig(HedgeConfig baseConfig) {
