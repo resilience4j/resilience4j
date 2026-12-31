@@ -104,7 +104,7 @@ Resilience4j provides several core modules:
 * resilience4j-timelimiter: Timeout handling
 * resilience4j-cache: Result caching
 
-There are also add-on modules for metrics, Feign, Kotlin, Spring, Ratpack, Vertx, RxJava2 and more.
+There are also add-on modules for metrics, Feign, Kotlin, Spring, Ratpack, Vertx, RxJava 2, RxJava 3 and more.
 
 NOTE: Find out full list of modules in our *https://resilience4j.readme.io/docs#section-modularization[User Guide]*.
 
@@ -451,15 +451,37 @@ String result = Try.ofSupplier(decoratedSupplier)
 String result = circuitBreaker.executeSupplier(backendService::doSomething);
 ----
 
-==== CircuitBreaker and RxJava2
+[[_circuitbreaker_and_rxjava2]]
+==== CircuitBreaker and RxJava 2 or 3
 
-The following example shows how to decorate an Observable by using the custom RxJava operator.
+Use `+io.github.resilience4j:resilience4j-circuitbreaker+` with the module for your RxJava version.
+
+For RxJava 2 (`+io.reactivex.rxjava2:rxjava+`), add `+io.github.resilience4j:resilience4j-rxjava2+` and use these imports.
+
+[source,java]
+----
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.operator.CircuitBreakerOperator;
+import io.reactivex.Observable;
+----
+
+For RxJava 3 (`+io.reactivex.rxjava3:rxjava+`), add `+io.github.resilience4j:resilience4j-rxjava3+` and use these imports.
+
+[source,java]
+----
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.rxjava3.circuitbreaker.operator.CircuitBreakerOperator;
+import io.reactivex.rxjava3.core.Observable;
+----
+
+Both versions use the same `+compose+` call.
+When you subscribe to `+result+`, the circuit breaker checks whether to allow the backend call.
 
 [source,java]
 ----
 CircuitBreaker circuitBreaker = CircuitBreaker.ofDefaults("testName");
-Observable.fromCallable(backendService::doSomething)
-    .compose(CircuitBreakerOperator.of(circuitBreaker))
+Observable<String> result = Observable.fromCallable(backendService::doSomething)
+    .compose(CircuitBreakerOperator.of(circuitBreaker));
 ----
 
 NOTE: Resilience4j also provides RxJava operators for `+RateLimiter+`, `+Bulkhead+`, `+TimeLimiter+` and `+Retry+`.
